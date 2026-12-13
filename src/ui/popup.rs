@@ -184,7 +184,7 @@ unsafe fn paint(hwnd: HWND) {
     let regular = font(400);
     let bold = font(700);
     let old_font = SelectObject(hdc, regular);
-    SetBkMode(hdc, TRANSPARENT);
+    SetBkMode(hdc, TRANSPARENT as i32);
 
     if devs.is_empty() {
         SetTextColor(hdc, DIM);
