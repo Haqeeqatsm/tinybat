@@ -34,7 +34,16 @@ fonts, images or UI frameworks loaded. Check it yourself in Task Manager > Detai
 ```
 tinybat --once     print the readings and exit
 tinybat --watch    print the readings every minute
+tinybat --probe    Logitech headset probe: writes tinybat-probe.txt (see below)
 ```
+
+### Headset probe
+
+Logitech doesn't document how its wireless headsets report battery, so to add support
+for one we first need to see what its dongle says. Put `probe.bat` (from the releases
+page) next to `tinybat.exe` and double-click it with the headset on. It only reads
+from your Logitech devices, never changes a setting, and saves `tinybat-probe.txt`
+(device names and IDs, no serial numbers or personal data). Attach that file to an issue.
 
 ## Pulsar notes
 

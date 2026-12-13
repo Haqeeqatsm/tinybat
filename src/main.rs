@@ -2,7 +2,10 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod battery;
+mod hidpp;
 mod icon;
+#[cfg(windows)]
+mod probe;
 mod pulsar;
 #[cfg(windows)]
 mod ui;
@@ -13,9 +16,13 @@ fn main() {
         None | Some("--tray") => ui::run(),
         Some("--once") => cli(false),
         Some("--watch") => cli(true),
+        Some("--probe") => probe::run(),
         _ => {
             use std::io::Write;
-            let _ = writeln!(console(), "usage: tinybat [--tray | --once | --watch]");
+            let _ = writeln!(
+                console(),
+                "usage: tinybat [--tray | --once | --watch | --probe]"
+            );
         }
     }
 }
@@ -50,12 +57,12 @@ fn cli(watch: bool) {
         }
         for d in &devices {
             let _ = match d.reading {
-                Some(r) if d.stale => writeln!(out, "{}: {r}  (last seen)", d.name),
-                Some(r) => writeln!(out, "{}: {r}", d.name),
+                Some(r) if d.stale => writeln!(out, "{} [{}]: {r}  (last seen)", d.name, d.id),
+                Some(r) => writeln!(out, "{} [{}]: {r}", d.name, d.id),
                 None => writeln!(
                     out,
-                    "{}: no reading (asleep, or the vendor software is holding it?)",
-                    d.name
+                    "{} [{}]: no reading (asleep, or the vendor software is holding it?)",
+                    d.name, d.id
                 ),
             };
         }

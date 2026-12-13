@@ -26,4 +26,5 @@ jobs:
           files: |
             tinybat.exe
             tinybat.exe.sha256
+            probe.bat
           generate_release_notes: true
