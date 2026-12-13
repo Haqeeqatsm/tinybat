@@ -1,0 +1,67 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+#![cfg_attr(not(windows), allow(dead_code))]
+
+mod battery;
+mod icon;
+mod pulsar;
+#[cfg(windows)]
+mod ui;
+
+#[cfg(windows)]
+fn main() {
+    match std::env::args().nth(1).as_deref() {
+        None | Some("--tray") => ui::run(),
+        Some("--once") => cli(false),
+        Some("--watch") => cli(true),
+        _ => {
+            use std::io::Write;
+            let _ = writeln!(console(), "usage: tinybat [--tray | --once | --watch]");
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("tinybat only runs on Windows.");
+}
+
+/// The exe is a GUI-subsystem program (no console window for the tray), so the
+/// command-line modes attach to the parent terminal by hand.
+#[cfg(windows)]
+fn console() -> Box<dyn std::io::Write> {
+    use windows_sys::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
+    unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    match std::fs::OpenOptions::new().write(true).open("CONOUT$") {
+        Ok(f) => Box::new(f),
+        Err(_) => Box::new(std::io::sink()),
+    }
+}
+
+/// `--once` prints the readings and exits, `--watch` repeats every minute.
+#[cfg(windows)]
+fn cli(watch: bool) {
+    use std::io::Write;
+    let mut out = console();
+    let mut devices = Vec::new();
+    loop {
+        devices = battery::merge(&devices, battery::scan_all());
+        if devices.is_empty() {
+            let _ = writeln!(out, "no supported devices found");
+        }
+        for d in &devices {
+            let _ = match d.reading {
+                Some(r) if d.stale => writeln!(out, "{}: {r}  (last seen)", d.name),
+                Some(r) => writeln!(out, "{}: {r}", d.name),
+                None => writeln!(
+                    out,
+                    "{}: no reading (asleep, or the vendor software is holding it?)",
+                    d.name
+                ),
+            };
+        }
+        if !watch {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+}
