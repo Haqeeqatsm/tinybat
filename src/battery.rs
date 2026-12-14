@@ -80,7 +80,11 @@ pub fn scan_all() -> Vec<Device> {
         if let Ok(api) = hidapi::HidApi::new() {
             all.extend(crate::pulsar::scan(&api));
             all.extend(crate::g522::scan(&api));
+            all.extend(crate::logitech::scan(&api));
+            all.extend(crate::razer::scan(&api));
+            all.extend(crate::headsets::scan(&api));
         }
+        all.extend(crate::btbatt::scan());
     }
     crate::names::apply(&mut all);
     all

@@ -140,6 +140,49 @@ pub fn decode_battery(feature_id: u16, p: &[u8]) -> Option<String> {
     }
 }
 
+/// Battery reply -> reading (features 0x1000 and 0x1004). Other battery features are
+/// only logged by the probe.
+pub fn battery_reading(feature_id: u16, p: &[u8]) -> Option<crate::battery::Reading> {
+    if p.len() < 3 {
+        return None;
+    }
+    let (percent, charging) = match feature_id {
+        0x1000 => (p[0], matches!(p[2], 1 | 4)),
+        0x1004 => {
+            let pct = if p[0] > 0 {
+                p[0]
+            } else {
+                // some devices only report a coarse level mask
+                match p[1] {
+                    m if m & 8 != 0 => 90,
+                    m if m & 4 != 0 => 50,
+                    m if m & 2 != 0 => 15,
+                    m if m & 1 != 0 => 5,
+                    _ => return None,
+                }
+            };
+            (pct, matches!(p[2], 1 | 2))
+        }
+        _ => return None,
+    };
+    (percent <= 100).then_some(crate::battery::Reading {
+        percent,
+        charging,
+        millivolts: None,
+    })
+}
+
+/// Feature 0x0005 device type -> kind.
+pub fn kind_from_type(t: u8) -> crate::battery::Kind {
+    use crate::battery::Kind;
+    match t {
+        0 | 5 => Kind::Keyboard, // keyboard, numpad
+        3 | 4 | 6 | 7 => Kind::Mouse, // mouse, trackpad, trackball, presenter-ish
+        8 | 9 => Kind::Headset,   // headset, headphone? (8 = headset)
+        _ => Kind::Other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,5 +280,16 @@ mod tests {
     fn hex_formatting() {
         assert_eq!(hex(&[0x11, 0x0a, 0xff]), "11 0a ff");
         assert_eq!(hex(&[]), "");
+    }
+
+    #[test]
+    fn battery_readings() {
+        let r = battery_reading(0x1000, &[80, 50, 0]).unwrap();
+        assert_eq!((r.percent, r.charging), (80, false));
+        assert!(battery_reading(0x1000, &[80, 50, 1]).unwrap().charging);
+        assert_eq!(battery_reading(0x1004, &[0, 4, 0]).unwrap().percent, 50);
+        assert!(battery_reading(0x1004, &[0, 0, 0]).is_none());
+        assert!(battery_reading(0x1004, &[130, 0, 0]).is_none());
+        assert!(battery_reading(0x2000, &[1, 2, 3]).is_none());
     }
 }

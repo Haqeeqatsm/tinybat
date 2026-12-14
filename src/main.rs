@@ -1,14 +1,21 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![cfg_attr(not(windows), allow(dead_code))]
 
+mod alerts;
 mod battery;
+mod btbatt;
 mod g522;
+mod headsets;
 mod hidpp;
+mod logitech;
 mod icon;
+mod install;
 mod names;
 #[cfg(windows)]
 mod probe;
 mod pulsar;
+mod razer;
+mod settings;
 #[cfg(windows)]
 mod ui;
 

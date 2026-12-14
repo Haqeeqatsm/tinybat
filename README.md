@@ -3,11 +3,24 @@
 A tiny battery indicator for the Windows taskbar. No webview, no runtime, no background
 service: one small Rust exe that sleeps almost all the time.
 
-Supported now:
-- **Pulsar wireless mice** on the 2.4 GHz dongle
-- **Logitech G522 LIGHTSPEED** headset
+Supported now (status in brackets):
+- **Pulsar wireless mice** on the 2.4 GHz dongle (tested)
+- **Logitech G522 LIGHTSPEED** headset (tested by a friend; passive reading)
+- **Logitech mice and keyboards** over a Lightspeed/Unifying receiver, via the standard
+  HID++ 2.0 battery features (written to the public spec, not yet tested on hardware)
+- **Razer wireless mice** (written from OpenRazer's documented protocol, **untested**)
+- **HyperX Cloud Alpha Wireless, Cloud II Wireless** and **Moondrop GM01 Pro**
+  (written from HeadsetControl's documented protocol, **untested**)
+- **Any Bluetooth device that reports a battery level to Windows**: this is how
+  Keychron keyboards, Moondrop headsets, Bluetooth mice, headphones and some phones
+  show up, with no protocol work
 
-Planned: Bluetooth devices (keyboards, headsets, phones, tablets), more headsets.
+Not supported yet: Razer and Turtle Beach headsets (no usable protocol notes found),
+iPhone and Android phones (they need a pairing/ADB-style link, far heavier than this app
+should be; a phone appears only if Windows already reports its battery over Bluetooth).
+
+"Untested" means: if yours does not show up, run **Run device probe...** (below) and send
+the file in an issue.
 
 ## What you see
 
@@ -21,12 +34,23 @@ Planned: Bluetooth devices (keyboards, headsets, phones, tablets), more headsets
 - **Left-click**: a small black-and-white popup with one row per device (icon, name,
   percentage, bar). It closes when you click away or press Esc, and holds no memory
   while closed.
-- **Right-click**: Refresh, Start with Windows, Quit.
+  - **Click a device row** to show or hide it in the tray icon, tooltip and alerts. Hidden
+    devices stay in the popup, greyed out. The choice is remembered.
+- **Low battery notice**: when a shown device reaches 20% (and again at 10%) a small
+  black card pops up above the taskbar for a few seconds. It does not steal focus; click
+  it to dismiss. Not shown while charging, and it re-arms once the battery is above 25%.
+- **Right-click**: Refresh, Start with Windows, Low battery alerts, Run device probe...,
+  Quit.
 
 ## Install
 
-Download `tinybat.exe` from the [releases page](../../releases) and run it. Turn on
-"Start with Windows" from the right-click menu if you want it at login.
+Download `tinybat.exe` from the [releases page](../../releases) and run it. The first
+run installs itself to `%LOCALAPPDATA%\tinybat`. To update, just run the new `tinybat.exe`:
+it closes the running copy, replaces the installed exe, points "Start with Windows" at
+the new one (if you had it on), deletes the old exe you ran or autostarted before, keeps
+your `tinybat.ini`, and starts the new version. Use `tinybat.exe --portable` to run
+without installing. Turn on "Start with Windows" from the right-click menu if you want
+it at login.
 
 ## Resource use
 
@@ -56,7 +80,8 @@ file in Notepad, make sure the name is `tinybat.ini` and not `tinybat.ini.txt`.
 ```
 tinybat --once     print the readings and exit
 tinybat --watch    print the readings every minute
-tinybat --probe    Logitech headset probe: writes tinybat-probe.txt (see below)
+tinybat --probe    device probe: writes tinybat-probe.txt (same as the menu item)
+tinybat --portable run without installing to %LOCALAPPDATA%
 ```
 
 ## Pulsar notes
@@ -82,14 +107,15 @@ tinybat --probe    Logitech headset probe: writes tinybat-probe.txt (see below)
 - Not yet verified against more headsets: the exact byte for the percentage (it matched
   a headset at 30%) and the charging flag. Reports welcome as an issue.
 
-### Headset probe
+### Device probe
 
-To add support for another headset we first need to see what its dongle says. Put
-`probe.bat` (from the releases page) next to `tinybat.exe` and double-click it with the
-headset on. It only reads from your Logitech devices, never changes a setting, and saves
-`tinybat-probe.txt` (device names and IDs, no serial numbers or personal data). Attach
-that file to an issue, together with the battery percentage your headset showed at the
-time.
+Right-click the tray icon > **Run device probe...** (or `probe.bat` / `tinybat --probe`).
+It lists what tinybat's readers see, every vendor-specific HID interface, and the
+Logitech HID++ answers, then listens for 15 seconds, and saves `tinybat-probe.txt`
+(Explorer opens with the file selected). It only reads, never changes a setting. It
+holds device names, IDs and battery readings, no serial numbers. Bluetooth device names
+can contain your name, so skim the file before attaching it to an issue, together with
+the battery percentage the device showed at the time.
 
 ## Build
 
@@ -105,13 +131,21 @@ protocol, icon and naming tests on other platforms.
 A provider is one function that takes the shared HID device list and returns a list of
 `Device`s (name, kind, reading). Write it in its own file, then add one line to
 `scan_all()` in `src/battery.rs`. `src/pulsar.rs` (polls the device) and `src/g522.rs`
-(listens) are the examples. The popup already has icons for mouse, keyboard, headset,
+(listens) are the examples; `src/headsets.rs` is a table you can add a headset to. The popup already has icons for mouse, keyboard, headset,
 phone, tablet and other.
 
 ## Release
 
-Push a tag (`git tag v0.2.0 && git push --tags`) and GitHub Actions builds the exe and
+Push a tag (`git tag v0.3.0 && git push --tags`) and GitHub Actions builds the exe and
 attaches it to a release.
+
+## Credits and licenses
+
+tinybat is MIT. The Razer, HyperX and Moondrop request layouts were read from the
+protocol documentation in [OpenRazer](https://github.com/openrazer/openrazer) (GPL-2.0)
+and [HeadsetControl](https://github.com/Sapd/HeadsetControl) (GPL-3.0). No code was
+copied; the readers here are written from scratch from those facts. Thanks to both
+projects.
 
 ## License
 

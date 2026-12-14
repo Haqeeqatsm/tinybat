@@ -3,6 +3,9 @@
 
 mod popup;
 mod sys;
+mod toast;
+
+pub(crate) use sys::{autostart_command, autostart_enabled, reg_get, reg_set, set_autostart_path};
 
 use crate::battery::{self, Device};
 use crate::icon;
@@ -26,6 +29,8 @@ const WM_TRAY: u32 = WM_APP + 2;
 const ID_REFRESH: usize = 1;
 const ID_AUTOSTART: usize = 2;
 const ID_QUIT: usize = 3;
+const ID_ALERTS: usize = 4;
+const ID_PROBE: usize = 5;
 /// Batteries drain slowly, so once a minute is plenty.
 const POLL_MS: u32 = 60_000;
 
@@ -35,9 +40,11 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 static WANT: AtomicBool = AtomicBool::new(false);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static ICON: AtomicUsize = AtomicUsize::new(0);
+static ALERTS: Mutex<crate::alerts::Tracker> = Mutex::new(crate::alerts::Tracker::new());
 static ADDED: AtomicBool = AtomicBool::new(false);
 /// What the tray currently shows, so an unchanged reading costs nothing.
-static SHOWN: Mutex<Option<(Option<u8>, bool, bool, String)>> = Mutex::new(None);
+type Shown = (Option<u8>, bool, bool, String);
+static SHOWN: Mutex<Option<Shown>> = Mutex::new(None);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -77,6 +84,9 @@ pub(crate) fn refresh() {
 }
 
 pub fn run() {
+    if crate::install::upgrade_if_needed() {
+        return;
+    }
     unsafe {
         // Crisp text and glyphs on scaled displays (the popup scales itself by dpi).
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
@@ -110,6 +120,8 @@ pub fn run() {
         };
         RegisterClassExW(&wc);
         popup::register(inst);
+        toast::register(inst);
+        crate::settings::load();
 
         // A normal (never shown) window, not a message-only one: message-only windows
         // do not receive the TaskbarCreated and theme-change broadcasts.
@@ -151,6 +163,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_READING => {
             apply_icon(false);
             popup::refresh();
+            check_alerts();
             0
         }
         WM_TIMER => {
@@ -167,6 +180,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_SETTINGCHANGE => {
             apply_icon(false); // light/dark taskbar may have changed
+            0
+        }
+        WM_CLOSE => {
+            // an updated copy asks the old one to leave
+            notify(NIM_DELETE, null_mut(), "");
+            DestroyWindow(hwnd);
             0
         }
         WM_DESTROY => {
@@ -199,7 +218,7 @@ unsafe fn notify(op: u32, icon: HICON, tip: &str) -> bool {
 
 fn tooltip(devs: &[Device]) -> String {
     if devs.is_empty() {
-        return "tinybat: no devices found".into();
+        return "tinybat: no devices shown".into();
     }
     devs.iter()
         .map(|d| match d.reading {
@@ -248,8 +267,28 @@ unsafe fn make_icon(px: &icon::Pixels) -> HICON {
 }
 
 /// Draw the lowest battery into the tray. Does nothing if what is shown would not change.
+pub(crate) fn apply_icon_now() {
+    unsafe { apply_icon(false) }
+}
+
+/// Devices the user has not hidden.
+fn visible() -> Vec<Device> {
+    let mut v = devices();
+    v.retain(|d| !crate::settings::is_hidden(&d.id));
+    v
+}
+
+fn check_alerts() {
+    if !crate::settings::alerts_on() {
+        return;
+    }
+    let devs = visible();
+    let due: Vec<Device> = lock(&ALERTS).check(&devs).into_iter().cloned().collect();
+    toast::show(due);
+}
+
 unsafe fn apply_icon(force: bool) {
-    let devs = devices();
+    let devs = visible();
     let (pct, charging) = battery::lowest(&devs)
         .and_then(|d| d.reading)
         .map(|r| (Some(r.percent), r.charging))
@@ -289,6 +328,7 @@ unsafe fn apply_icon(force: bool) {
 unsafe fn show_menu(hwnd: HWND) {
     let menu = CreatePopupMenu();
     let on = sys::autostart_enabled();
+    let alerts = crate::settings::alerts_on();
     AppendMenuW(menu, MF_STRING, ID_REFRESH, wide("Refresh").as_ptr());
     AppendMenuW(
         menu,
@@ -296,6 +336,13 @@ unsafe fn show_menu(hwnd: HWND) {
         ID_AUTOSTART,
         wide("Start with Windows").as_ptr(),
     );
+    AppendMenuW(
+        menu,
+        MF_STRING | if alerts { MF_CHECKED } else { 0 },
+        ID_ALERTS,
+        wide("Low battery alerts").as_ptr(),
+    );
+    AppendMenuW(menu, MF_STRING, ID_PROBE, wide("Run device probe...").as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     AppendMenuW(menu, MF_STRING, ID_QUIT, wide("Quit").as_ptr());
 
@@ -317,6 +364,8 @@ unsafe fn show_menu(hwnd: HWND) {
     match cmd as usize {
         ID_REFRESH => refresh(),
         ID_AUTOSTART => sys::set_autostart(!on),
+        ID_ALERTS => crate::settings::set_alerts(!alerts),
+        ID_PROBE => crate::probe::run_in_app(),
         ID_QUIT => {
             notify(NIM_DELETE, null_mut(), "");
             DestroyWindow(hwnd);

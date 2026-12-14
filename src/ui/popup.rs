@@ -20,10 +20,10 @@ static CLOSED_AT: AtomicU64 = AtomicU64::new(0);
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
     r | g << 8 | b << 16
 }
-const WHITE: u32 = rgb(255, 255, 255);
-const DIM: u32 = rgb(128, 128, 128);
+pub(super) const WHITE: u32 = rgb(255, 255, 255);
+pub(super) const DIM: u32 = rgb(128, 128, 128);
 const TRACK: u32 = rgb(50, 50, 50);
-const BORDER: u32 = rgb(64, 64, 64);
+pub(super) const BORDER: u32 = rgb(64, 64, 64);
 
 pub unsafe fn register(inst: HINSTANCE) {
     INSTANCE.store(inst as usize, Relaxed);
@@ -50,7 +50,7 @@ pub unsafe fn register(inst: HINSTANCE) {
 unsafe fn placement(n: usize) -> (i32, i32, i32, i32) {
     let d = dpi();
     let w = 260 * d / 96;
-    let h = (if n == 0 { 72 } else { 24 + 48 * n as i32 }) * d / 96;
+    let h = (if n == 0 { 72 } else { 40 + 48 * n as i32 }) * d / 96;
     let mut area: RECT = zeroed();
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut area as *mut RECT as *mut _, 0);
     let margin = 12 * d / 96;
@@ -125,6 +125,19 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             0
         }
+        WM_LBUTTONUP => {
+            let y = ((lp >> 16) & 0xFFFF) as i16 as i32;
+            let row = (y - 12 * dpi() / 96) / (48 * dpi() / 96);
+            let devs = super::devices();
+            if y >= 12 * dpi() / 96 {
+                if let Some(dev) = devs.get(row as usize) {
+                    crate::settings::toggle_hidden(&dev.id);
+                    super::apply_icon_now();
+                    InvalidateRect(hwnd, null(), 0);
+                }
+            }
+            0
+        }
         WM_KEYDOWN => {
             if wp == 0x1B {
                 DestroyWindow(hwnd); // Esc
@@ -142,7 +155,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 
 // ---- drawing ----
 
-unsafe fn fill(hdc: HDC, r: &RECT, color: u32) {
+pub(super) unsafe fn fill(hdc: HDC, r: &RECT, color: u32) {
     let brush = CreateSolidBrush(color);
     FillRect(hdc, r, brush);
     DeleteObject(brush);
@@ -200,21 +213,39 @@ unsafe fn paint(hwnd: HWND) {
     }
 
     for (i, dev) in devs.iter().enumerate() {
+        let hidden = crate::settings::is_hidden(&dev.id);
         let top = p(12) + i as i32 * p(48);
         let right = rc.right - p(16);
         draw_glyph(hdc, dev.kind, p(16), top + p(12), d);
-        draw_row(hdc, dev, top, right, d, regular, bold);
+        draw_row(hdc, dev, hidden, top, right, d, regular, bold);
     }
 
+    if !devs.is_empty() {
+        SetTextColor(hdc, DIM);
+        let small = CreateFontW(-p(11), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, face.as_ptr());
+        SelectObject(hdc, small);
+        let mut r = RECT {
+            left: p(16),
+            top: p(12) + devs.len() as i32 * p(48),
+            right: rc.right - p(16),
+            bottom: rc.bottom,
+        };
+        let hint = wide("click a device to show/hide it in the tray");
+        DrawTextW(hdc, hint.as_ptr(), -1, &mut r, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(hdc, regular);
+        DeleteObject(small);
+    }
     SelectObject(hdc, old_font);
     DeleteObject(regular);
     DeleteObject(bold);
     EndPaint(hwnd, &ps);
 }
 
-unsafe fn draw_row(
+#[allow(clippy::too_many_arguments)]
+pub(super) unsafe fn draw_row(
     hdc: HDC,
     dev: &Device,
+    hidden: bool,
     top: i32,
     right: i32,
     d: i32,
@@ -226,7 +257,7 @@ unsafe fn draw_row(
 
     // name
     SelectObject(hdc, regular);
-    SetTextColor(hdc, WHITE);
+    SetTextColor(hdc, if hidden { DIM } else { WHITE });
     let name = wide(&dev.name);
     let mut r = RECT {
         left: text_x,
@@ -244,7 +275,8 @@ unsafe fn draw_row(
 
     // percentage, right aligned
     SelectObject(hdc, bold);
-    let color = if dev.stale || dev.reading.is_none() {
+    let dim = dev.stale || hidden;
+    let color = if dim || dev.reading.is_none() {
         DIM
     } else {
         WHITE
@@ -300,12 +332,12 @@ unsafe fn draw_row(
             right: bar.left + width,
             ..bar
         };
-        fill(hdc, &filled, if dev.stale { DIM } else { WHITE });
+        fill(hdc, &filled, if dim { DIM } else { WHITE });
     }
 }
 
 /// 24x24 (at 96 dpi) outline icons, drawn with a handful of GDI calls.
-unsafe fn draw_glyph(hdc: HDC, kind: Kind, x: i32, y: i32, d: i32) {
+pub(super) unsafe fn draw_glyph(hdc: HDC, kind: Kind, x: i32, y: i32, d: i32) {
     let p = |v: i32| v * d / 96;
     let pen = CreatePen(PS_SOLID, (d / 72).max(1), WHITE);
     let old_pen = SelectObject(hdc, pen);

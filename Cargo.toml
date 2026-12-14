@@ -1,6 +1,6 @@
 [package]
 name = "tinybat"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 description = "A tiny black-and-white Windows tray battery indicator for wireless mice, headsets and more"
 license = "MIT"
@@ -9,6 +9,8 @@ readme = "README.md"
 [target.'cfg(windows)'.dependencies]
 hidapi = { version = "2.6", default-features = false, features = ["windows-native"] }
 windows-sys = { version = "0.61", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Security",

@@ -53,11 +53,72 @@ fn message(text: &str) {
 }
 
 pub fn run() {
+    run_inner();
+}
+
+/// Menu entry: run the probe next to the tray, on its own thread.
+pub fn run_in_app() {
+    static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if RUNNING.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    std::thread::spawn(|| {
+        run_inner();
+        RUNNING.store(false, std::sync::atomic::Ordering::Relaxed);
+    });
+}
+
+/// Every HID interface of every vendor. Names and IDs only: no serial numbers or paths.
+fn all_interfaces(api: &HidApi, log: &mut String) {
+    let mut n = 0;
+    say!(log, "\n== All HID interfaces (names and IDs only) ==");
+    for i in api.device_list() {
+        // plain keyboards/mice/consumer-control pages are not interesting
+        if i.usage_page() == 0x0001 || (i.usage_page() == 0x000C && i.vendor_id() != 0x35D8) {
+            continue;
+        }
+        n += 1;
+        say!(
+            log,
+            "{:04x}:{:04x} if{} page {:04x} usage {:04x}  {} / {}",
+            i.vendor_id(),
+            i.product_id(),
+            i.interface_number(),
+            i.usage_page(),
+            i.usage(),
+            i.manufacturer_string().unwrap_or("?"),
+            i.product_string().unwrap_or("?")
+        );
+    }
+    say!(log, "({n} interfaces)");
+}
+
+/// What tinybat's own readers see right now.
+fn readers(log: &mut String) {
+    say!(log, "\n== What tinybat reads now ==");
+    let devs = crate::battery::scan_all();
+    if devs.is_empty() {
+        say!(log, "(no devices)");
+    }
+    for d in devs {
+        match d.reading {
+            Some(r) => {
+                say!(log, "{} [{}] {:?}: {r}", d.name, d.id, d.kind);
+            }
+            None => {
+                say!(log, "{} [{}] {:?}: no reading", d.name, d.id, d.kind);
+            }
+        }
+    }
+}
+
+fn run_inner() {
     message(
-        "tinybat headset probe\n\n\
-         Make sure the headset is ON and its USB dongle is plugged in.\n\n\
-         This only reads from your Logitech devices and writes a text file \
-         (tinybat-probe.txt). It contains device names and IDs, nothing personal.\n\n\
+        "tinybat device probe\n\n\
+         Make sure your wireless devices are ON and their dongles are plugged in.\n\n\
+         This only reads from your devices and writes a text file (tinybat-probe.txt) \
+         with device names, IDs and battery readings. Bluetooth device names can \
+         contain your name, so look through the file before you send it.\n\n\
          Click OK to start. It takes about 30 seconds.",
     );
 
@@ -76,6 +137,9 @@ pub fn run() {
         .device_list()
         .filter(|i| i.vendor_id() == LOGITECH)
         .collect();
+
+    readers(&mut log);
+    all_interfaces(&api, &mut log);
 
     say!(log, "\n== Logitech HID interfaces ({}) ==", infos.len());
     for i in &infos {
@@ -117,9 +181,9 @@ pub fn run() {
 
     message(
         "Step 2 of 2\n\n\
-         Click OK, then within 15 seconds turn the headset OFF and back ON \
+         If you have a wireless headset: click OK, then within 15 seconds turn the headset OFF and back ON \
          (or unplug and replug its USB charging cable).\n\n\
-         tinybat will be listening for what it reports.",
+         tinybat will be listening for what it reports. (No headset? Just click OK.)",
     );
     say!(
         log,
@@ -132,6 +196,10 @@ pub fn run() {
 
 fn finish(log: &str) {
     let path = save(log);
+    // open Explorer with the file selected so it is easy to find and send
+    let _ = std::process::Command::new("explorer")
+        .arg(format!("/select,{}", path.display()))
+        .spawn();
     message(&format!(
         "Done. Please send this file back:\n\n{}",
         path.display()
