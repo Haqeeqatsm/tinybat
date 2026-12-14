@@ -32,6 +32,7 @@ const POLL_MS: u32 = 60_000;
 static DEVICES: Mutex<Vec<Device>> = Mutex::new(Vec::new());
 static MAIN: AtomicUsize = AtomicUsize::new(0);
 static BUSY: AtomicBool = AtomicBool::new(false);
+static WANT: AtomicBool = AtomicBool::new(false);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static ICON: AtomicUsize = AtomicUsize::new(0);
 static ADDED: AtomicBool = AtomicBool::new(false);
@@ -50,20 +51,28 @@ pub(crate) fn devices() -> Vec<Device> {
     lock(&DEVICES).clone()
 }
 
-/// Read the devices on a worker thread, then tell the UI thread to redraw.
+/// Read the devices on a worker thread, then tell the UI thread to redraw. A request that
+/// arrives while a scan is running is not lost: the worker scans again before it stops.
 pub(crate) fn refresh() {
+    WANT.store(true, Relaxed);
     if BUSY.swap(true, Relaxed) {
         return;
     }
-    std::thread::spawn(|| {
-        let found = battery::scan_all();
-        {
-            let mut all = lock(&DEVICES);
-            let merged = battery::merge(&all, found);
-            *all = merged;
+    std::thread::spawn(|| loop {
+        while WANT.swap(false, Relaxed) {
+            let found = battery::scan_all();
+            {
+                let mut all = lock(&DEVICES);
+                let merged = battery::merge(&all, found);
+                *all = merged;
+            }
+            unsafe { PostMessageW(main_hwnd(), WM_READING, 0, 0) };
         }
         BUSY.store(false, Relaxed);
-        unsafe { PostMessageW(main_hwnd(), WM_READING, 0, 0) };
+        // a request may have slipped in just before BUSY was cleared
+        if !WANT.load(Relaxed) || BUSY.swap(true, Relaxed) {
+            break;
+        }
     });
 }
 
@@ -124,6 +133,8 @@ pub fn run() {
         MAIN.store(hwnd as usize, Relaxed);
 
         apply_icon(true);
+        // the headset reader calls this when it hears something new
+        crate::g522::set_on_change(refresh);
         refresh();
         SetTimer(hwnd, 1, POLL_MS, None);
 

@@ -75,7 +75,14 @@ pub fn scan_all() -> Vec<Device> {
     #[allow(unused_mut)]
     let mut all = Vec::new();
     #[cfg(windows)]
-    all.extend(crate::pulsar::scan());
+    {
+        // Creating the context lists the HID devices once; the readers share that list.
+        if let Ok(api) = hidapi::HidApi::new() {
+            all.extend(crate::pulsar::scan(&api));
+            all.extend(crate::g522::scan(&api));
+        }
+    }
+    crate::names::apply(&mut all);
     all
 }
 

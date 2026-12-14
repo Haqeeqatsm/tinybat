@@ -106,16 +106,9 @@ mod hid {
         }
     }
 
-    pub fn scan() -> Vec<crate::battery::Device> {
+    /// Reads every Pulsar dongle in the shared device list.
+    pub fn scan(api: &HidApi) -> Vec<crate::battery::Device> {
         use crate::battery::{Device, Kind};
-        let mut api = match HidApi::new_without_enumerate() {
-            Ok(a) => a,
-            Err(_) => return Vec::new(),
-        };
-        // Only enumerate this vendor: cheaper than listing every HID device on the PC.
-        if api.add_devices(VENDOR_ID, 0).is_err() {
-            return Vec::new();
-        }
         let mut out: Vec<Device> = Vec::new();
         for info in api.device_list() {
             if info.vendor_id() != VENDOR_ID || info.usage_page() != USAGE_PAGE {
@@ -126,7 +119,7 @@ mod hid {
             if matches!(existing, Some(i) if out[i].reading.is_some()) {
                 continue; // another interface of the same dongle already answered
             }
-            let reading = info.open_device(&api).ok().and_then(|d| read_battery(&d));
+            let reading = info.open_device(api).ok().and_then(|d| read_battery(&d));
             match existing {
                 Some(i) => out[i].reading = reading,
                 None => {

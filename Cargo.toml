@@ -1,6 +1,6 @@
 [package]
 name = "tinybat"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "A tiny black-and-white Windows tray battery indicator for wireless mice, headsets and more"
 license = "MIT"

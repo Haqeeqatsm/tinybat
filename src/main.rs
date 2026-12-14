@@ -2,8 +2,10 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod battery;
+mod g522;
 mod hidpp;
 mod icon;
+mod names;
 #[cfg(windows)]
 mod probe;
 mod pulsar;
@@ -51,7 +53,13 @@ fn cli(watch: bool) {
     let mut out = console();
     let mut devices = Vec::new();
     loop {
-        devices = battery::merge(&devices, battery::scan_all());
+        let mut found = battery::scan_all();
+        // The headset is read by listening, so give it a few seconds to speak.
+        if found.iter().any(|d| d.reading.is_none()) {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            found = battery::scan_all();
+        }
+        devices = battery::merge(&devices, found);
         if devices.is_empty() {
             let _ = writeln!(out, "no supported devices found");
         }

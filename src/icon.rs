@@ -1,10 +1,11 @@
-//! Draws the tray icon pixel by pixel with a built-in 3x5 digit font: no fonts, no GDI
-//! text, no colors. White digits on a dark taskbar, black on a light one.
+//! Draws the tray icon pixel by pixel with a built-in 3x5 digit font: no fonts and no
+//! GDI text. The digits are colored by battery level (green above 50%, amber from 20 to
+//! 50%, red below 20%), with darker shades on a light taskbar so they stay readable.
 //!
 //!   digits      the battery percentage
 //!   underline   charging
 //!   inverted    15% or less (digits cut out of a solid block)
-//!   --          no reading yet
+//!   --          no reading yet, plain white (dark taskbar) or black (light taskbar)
 
 pub const SIZE: usize = 32;
 /// 0xAARRGGBB, top-down rows.
@@ -27,12 +28,24 @@ const GLYPHS: [[u8; 5]; 11] = [
 
 const DASH: usize = 10;
 
-pub fn render(percent: Option<u8>, charging: bool, light_taskbar: bool) -> Pixels {
-    let fg: u32 = if light_taskbar {
-        0xFF00_0000
-    } else {
-        0xFFFF_FFFF
+const GREEN: [u32; 2] = [0xFF2E_CC71, 0xFF00_8C46]; // [dark taskbar, light taskbar]
+const AMBER: [u32; 2] = [0xFFFF_AA1E, 0xFFBE_6E00];
+const RED: [u32; 2] = [0xFFFF_5046, 0xFFC8_1E1E];
+const PLAIN: [u32; 2] = [0xFFFF_FFFF, 0xFF00_0000];
+
+/// Ink color (0xAARRGGBB) for a battery level on the given taskbar theme.
+pub fn ink(percent: Option<u8>, light_taskbar: bool) -> u32 {
+    let palette = match percent {
+        None => PLAIN,
+        Some(p) if p > 50 => GREEN,
+        Some(p) if p >= 20 => AMBER,
+        Some(_) => RED,
     };
+    palette[light_taskbar as usize]
+}
+
+pub fn render(percent: Option<u8>, charging: bool, light_taskbar: bool) -> Pixels {
+    let fg = ink(percent, light_taskbar);
     let mut px = [0u32; SIZE * SIZE];
 
     let mut digits = [DASH; 3];
@@ -123,13 +136,35 @@ mod tests {
     }
 
     #[test]
-    fn theme_picks_the_ink_color() {
-        assert!(render(Some(50), false, false)
-            .iter()
-            .all(|&p| p == 0 || p == WHITE));
-        assert!(render(Some(50), false, true)
-            .iter()
-            .all(|&p| p == 0 || p == BLACK));
+    fn color_follows_the_battery_level() {
+        for light in [false, true] {
+            let i = light as usize;
+            assert_eq!(ink(Some(100), light), GREEN[i]);
+            assert_eq!(ink(Some(51), light), GREEN[i]);
+            assert_eq!(ink(Some(50), light), AMBER[i]);
+            assert_eq!(ink(Some(20), light), AMBER[i]);
+            assert_eq!(ink(Some(19), light), RED[i]);
+            assert_eq!(ink(Some(0), light), RED[i]);
+        }
+        assert_eq!(ink(None, false), WHITE);
+        assert_eq!(ink(None, true), BLACK);
+        // light and dark taskbars get different shades of the same level
+        assert_ne!(ink(Some(80), false), ink(Some(80), true));
+    }
+
+    #[test]
+    fn every_drawn_pixel_uses_the_ink_color() {
+        for &(p, light) in &[
+            (Some(80), false),
+            (Some(35), true),
+            (Some(10), false),
+            (None, true),
+        ] {
+            let want = ink(p, light);
+            assert!(render(p, false, light)
+                .iter()
+                .all(|&px| px == 0 || px == want));
+        }
     }
 
     #[test]
@@ -138,7 +173,7 @@ mod tests {
         let charging = render(Some(50), true, false);
         assert!(lit(&charging) > lit(&plain));
         assert_eq!(plain[26 * SIZE + 16], 0);
-        assert_eq!(charging[26 * SIZE + 16], WHITE);
+        assert_eq!(charging[26 * SIZE + 16], ink(Some(50), false));
     }
 
     #[test]
@@ -147,7 +182,7 @@ mod tests {
         let ok = render(Some(16), false, false);
         assert!(lit(&low) > lit(&ok));
         assert_eq!(low[SIZE + 1], 0, "block corner is rounded off");
-        assert_eq!(low[SIZE + 2], WHITE, "block edge is solid");
+        assert_eq!(low[SIZE + 2], ink(Some(15), false), "block edge is solid");
         assert_eq!(
             low[4 * SIZE + 8],
             0,

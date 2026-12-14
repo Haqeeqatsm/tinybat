@@ -64,18 +64,14 @@ pub fn run() {
     let mut log = String::new();
     say!(log, "tinybat {} probe", env!("CARGO_PKG_VERSION"));
 
-    #[allow(deprecated)] // only enumerate Logitech, not every HID device on the PC
-    let api = HidApi::new_without_enumerate();
-    let mut api = match api {
+    // Creating the context already lists every HID device (once).
+    let api = match HidApi::new() {
         Ok(a) => a,
         Err(e) => {
             say!(log, "could not start HID: {e}");
             return finish(&log);
         }
     };
-    if let Err(e) = api.add_devices(LOGITECH, 0) {
-        say!(log, "could not list Logitech devices: {e}");
-    }
     let infos: Vec<&DeviceInfo> = api
         .device_list()
         .filter(|i| i.vendor_id() == LOGITECH)
