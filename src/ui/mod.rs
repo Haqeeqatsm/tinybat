@@ -31,6 +31,7 @@ const ID_AUTOSTART: usize = 2;
 const ID_QUIT: usize = 3;
 const ID_ALERTS: usize = 4;
 const ID_PROBE: usize = 5;
+const ID_STYLE: usize = 6;
 /// Batteries drain slowly, so once a minute is plenty.
 const POLL_MS: u32 = 60_000;
 
@@ -47,6 +48,8 @@ struct Slot {
     pct: Option<u8>,
     charging: bool,
     light: bool,
+    number: bool,
+    size: usize,
     tip: String,
     icon: usize,
 }
@@ -237,11 +240,11 @@ fn tooltip(d: &Device) -> String {
 }
 
 /// Turn the rendered pixels into an HICON.
-unsafe fn make_icon(px: &icon::Pixels) -> HICON {
+unsafe fn make_icon(px: &[u32], size: usize) -> HICON {
     let mut bmi: BITMAPINFO = zeroed();
     bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
-    bmi.bmiHeader.biWidth = icon::SIZE as i32;
-    bmi.bmiHeader.biHeight = -(icon::SIZE as i32); // top-down
+    bmi.bmiHeader.biWidth = size as i32;
+    bmi.bmiHeader.biHeight = -(size as i32); // top-down
     bmi.bmiHeader.biPlanes = 1;
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
@@ -253,7 +256,7 @@ unsafe fn make_icon(px: &icon::Pixels) -> HICON {
     }
     core::ptr::copy_nonoverlapping(px.as_ptr(), bits as *mut u32, px.len());
 
-    let mask = CreateBitmap(icon::SIZE as i32, icon::SIZE as i32, 1, 1, null());
+    let mask = CreateBitmap(size as i32, size as i32, 1, 1, null());
     let info = ICONINFO {
         fIcon: 1,
         xHotspot: 0,
@@ -295,6 +298,8 @@ unsafe fn apply_icon(force: bool) {
     devs.sort_by(|a, b| a.id.cmp(&b.id));
     devs.truncate(MAX_ICONS);
     let light = sys::taskbar_is_light();
+    let number = crate::settings::number_style();
+    let size = (GetSystemMetrics(SM_CXSMICON).clamp(16, 64)) as usize;
 
     let mut want: Vec<(Kind, Option<u8>, bool, String)> = devs
         .iter()
@@ -316,11 +321,16 @@ unsafe fn apply_icon(force: bool) {
         let exists = i < slots.len();
         if exists {
             let s = &slots[i];
-            if s.kind == *kind && s.pct == *pct && s.charging == *charging && s.light == light && s.tip == *tip {
+            if s.kind == *kind && s.pct == *pct && s.charging == *charging && s.light == light
+                && s.number == number && s.size == size && s.tip == *tip {
                 continue;
             }
         }
-        let icon = make_icon(&icon::render(*kind, *pct, *charging, light));
+        let icon = if number {
+            make_icon(&icon::render(*kind, *pct, *charging, light), icon::SIZE)
+        } else {
+            make_icon(&crate::gauge::render(*kind, *pct, *charging, light, size), size)
+        };
         if icon.is_null() {
             continue;
         }
@@ -333,7 +343,7 @@ unsafe fn apply_icon(force: bool) {
             DestroyIcon(icon);
             continue;
         }
-        let slot = Slot { kind: *kind, pct: *pct, charging: *charging, light, tip: tip.clone(), icon: icon as usize };
+        let slot = Slot { kind: *kind, pct: *pct, charging: *charging, light, number, size, tip: tip.clone(), icon: icon as usize };
         if exists {
             let old = std::mem::replace(&mut slots[i], slot);
             DestroyIcon(old.icon as HICON);
@@ -378,6 +388,12 @@ unsafe fn show_menu(hwnd: HWND) {
         ID_ALERTS,
         wide("Low battery alerts").as_ptr(),
     );
+    AppendMenuW(
+        menu,
+        MF_STRING | if crate::settings::number_style() { MF_CHECKED } else { 0 },
+        ID_STYLE,
+        wide("Show number on icon").as_ptr(),
+    );
     AppendMenuW(menu, MF_STRING, ID_PROBE, wide("Run device probe...").as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     AppendMenuW(menu, MF_STRING, ID_QUIT, wide("Quit").as_ptr());
@@ -401,6 +417,10 @@ unsafe fn show_menu(hwnd: HWND) {
         ID_REFRESH => refresh(),
         ID_AUTOSTART => sys::set_autostart(!on),
         ID_ALERTS => crate::settings::set_alerts(!alerts),
+        ID_STYLE => {
+            crate::settings::set_number_style(!crate::settings::number_style());
+            apply_icon(false);
+        }
         ID_PROBE => crate::probe::run_in_app(),
         ID_QUIT => {
             remove_all_icons();

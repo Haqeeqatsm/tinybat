@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 static HIDDEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static ALERTS: Mutex<bool> = Mutex::new(true);
+static NUMBER: Mutex<bool> = Mutex::new(false);
 
 pub fn parse_hidden(s: &str) -> Vec<String> {
     s.split('\n')
@@ -30,10 +31,22 @@ pub fn alerts_on() -> bool {
     *lock(&ALERTS)
 }
 
+/// true = show the percentage as digits on the icon instead of the picture gauge.
+pub fn number_style() -> bool {
+    *lock(&NUMBER)
+}
+
 #[cfg(windows)]
 pub fn load() {
     *lock(&HIDDEN) = crate::ui::reg_get("hidden").map(|s| parse_hidden(&s)).unwrap_or_default();
     *lock(&ALERTS) = crate::ui::reg_get("alerts").map(|s| s != "0").unwrap_or(true);
+    *lock(&NUMBER) = crate::ui::reg_get("style").is_some_and(|s| s == "number");
+}
+
+#[cfg(windows)]
+pub fn set_number_style(on: bool) {
+    *lock(&NUMBER) = on;
+    crate::ui::reg_set("style", if on { "number" } else { "gauge" });
 }
 
 #[cfg(windows)]

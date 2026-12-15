@@ -24,17 +24,17 @@ the file in an issue.
 
 ## What you see
 
-- **Tray icons**: one icon per shown device, so you see every battery at a glance. Each
-  has a small picture of the device type (mouse, keyboard, headset, phone, tablet,
-  generic) on top and the percentage under it, drawn from a built-in pixel font. The
-  color shows the level: green above 50%, amber 20% to 50%, red below 20% (darker shades
-  on a light taskbar).
-  - a lightning bolt next to the picture means charging
-  - everything cut out of a solid block means 15% or less
-  - plain white or black `--` means no reading yet
+- **Tray icons**: one icon per shown device. Each is a big picture of the device (mouse,
+  keyboard, headset, phone, tablet, generic) that fills up from the bottom like a gauge,
+  with the empty part faint. The fill color shows the level: green above 50%, amber
+  20% to 50%, red below 20% (darker shades on a light taskbar). It is drawn at your real
+  tray size, so it stays sharp at any display scaling.
+  - a white lightning bolt on the picture means charging
+  - a plain faint picture means no reading yet
+  - Right-click > **Show number on icon** switches to the percentage as digits instead
   - **Windows 11 note:** Windows tucks new tray icons into the overflow (^) menu. Open
-    Settings > Personalization > Taskbar > Other system tray icons and switch tinybat on
-    (it lists one entry), or drag the icons out of the overflow menu once.
+    Settings > Personalization > Taskbar > Other system tray icons and switch tinybat on,
+    or drag the icons out of the overflow menu once.
   - Hide a device with the popup (below) and its icon disappears. Up to 8 icons.
 - **Hover**: a tooltip for that device.
 - **Left-click**: a small black-and-white popup with one row per device (icon, name,
@@ -46,7 +46,7 @@ the file in an issue.
 - **Low battery notice**: when a shown device reaches 20% (and again at 10%) a small
   black card pops up above the taskbar for a few seconds. It does not steal focus; click
   it to dismiss. Not shown while charging, and it re-arms once the battery is above 25%.
-- **Right-click**: Refresh, Start with Windows, Low battery alerts, Run device probe...,
+- **Right-click**: Refresh, Start with Windows, Low battery alerts, Show number on icon, Run device probe...,
   Quit.
 
 ## Install
