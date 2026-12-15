@@ -1,12 +1,13 @@
 //! Low-battery notice: the same black card as the popup, shown bottom-right for a few
 //! seconds without stealing focus. Click it to dismiss.
 
-use super::popup::{draw_glyph, draw_row, fill, BORDER};
+use super::popup::{draw_glyph, draw_row, fill, paint_buffered, BORDER};
 use super::sys::{dpi, wide};
 use crate::battery::Device;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 use std::sync::Mutex;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
@@ -15,6 +16,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 const CLASS: &str = "TinyBatToast";
 const SHOW_MS: u32 = 8000;
 static TOAST: AtomicUsize = AtomicUsize::new(0);
+static SHOWN_AT: AtomicU64 = AtomicU64::new(0);
 static ITEMS: Mutex<Vec<Device>> = Mutex::new(Vec::new());
 
 pub unsafe fn register(inst: HINSTANCE) {
@@ -78,7 +80,9 @@ pub fn show(devs: Vec<Device>) {
             SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
             InvalidateRect(hwnd, null(), 0);
         }
+        SHOWN_AT.store(GetTickCount64(), Relaxed);
         SetTimer(hwnd, 1, SHOW_MS, None);
+        SetTimer(hwnd, 2, 60, None); // name scrolling
     }
 }
 
@@ -90,6 +94,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_ERASEBKGND => 1,
         WM_MOUSEACTIVATE => MA_NOACTIVATE as LRESULT,
+        WM_TIMER if wp == 2 => {
+            InvalidateRect(hwnd, null(), 0);
+            0
+        }
         WM_LBUTTONUP | WM_TIMER => {
             DestroyWindow(hwnd);
             0
@@ -103,10 +111,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
 }
 
 unsafe fn paint(hwnd: HWND) {
-    let mut ps: PAINTSTRUCT = zeroed();
-    let hdc = BeginPaint(hwnd, &mut ps);
-    let mut rc: RECT = zeroed();
-    GetClientRect(hwnd, &mut rc);
+    paint_buffered(hwnd, |hdc, rc| paint_into(hdc, rc));
+}
+
+unsafe fn paint_into(hdc: HDC, rc: RECT) {
+    let scroll_ms = GetTickCount64().saturating_sub(SHOWN_AT.load(Relaxed));
     let d = dpi();
     let p = |v: i32| v * d / 96;
 
@@ -125,10 +134,9 @@ unsafe fn paint(hwnd: HWND) {
     for (i, dev) in items.iter().enumerate() {
         let top = p(12) + i as i32 * p(48);
         draw_glyph(hdc, dev.kind, p(16), top + p(12), d);
-        draw_row(hdc, dev, false, top, rc.right - p(16), d, regular, bold);
+        draw_row(hdc, dev, false, top, rc.right - p(16), d, scroll_ms, regular, bold);
     }
     SelectObject(hdc, old);
     DeleteObject(regular);
     DeleteObject(bold);
-    EndPaint(hwnd, &ps);
 }

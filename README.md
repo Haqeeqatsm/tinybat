@@ -24,15 +24,22 @@ the file in an issue.
 
 ## What you see
 
-- **Tray icon**: the lowest battery among your devices, as plain digits drawn from a
-  built-in pixel font. The color shows the level: green above 50%, amber from 20% to
-  50%, red below 20% (darker shades on a light taskbar, so they stay readable).
-  - an underline under the digits means charging
-  - digits cut out of a solid block means 15% or less
+- **Tray icons**: one icon per shown device, so you see every battery at a glance. Each
+  has a small picture of the device type (mouse, keyboard, headset, phone, tablet,
+  generic) on top and the percentage under it, drawn from a built-in pixel font. The
+  color shows the level: green above 50%, amber 20% to 50%, red below 20% (darker shades
+  on a light taskbar).
+  - a lightning bolt next to the picture means charging
+  - everything cut out of a solid block means 15% or less
   - plain white or black `--` means no reading yet
-- **Hover**: a tooltip listing every device.
+  - **Windows 11 note:** Windows tucks new tray icons into the overflow (^) menu. Open
+    Settings > Personalization > Taskbar > Other system tray icons and switch tinybat on
+    (it lists one entry), or drag the icons out of the overflow menu once.
+  - Hide a device with the popup (below) and its icon disappears. Up to 8 icons.
+- **Hover**: a tooltip for that device.
 - **Left-click**: a small black-and-white popup with one row per device (icon, name,
-  percentage, bar). It closes when you click away or press Esc, and holds no memory
+  percentage, bar). Names too long to fit slowly scroll across so you can read them
+  in full. It closes when you click away or press Esc, and holds no memory
   while closed.
   - **Click a device row** to show or hide it in the tray icon, tooltip and alerts. Hidden
     devices stay in the popup, greyed out. The choice is remembered.

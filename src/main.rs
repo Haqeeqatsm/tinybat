@@ -10,6 +10,7 @@ mod hidpp;
 mod logitech;
 mod icon;
 mod install;
+mod marquee;
 mod names;
 #[cfg(windows)]
 mod probe;

@@ -7,7 +7,7 @@ mod toast;
 
 pub(crate) use sys::{autostart_command, autostart_enabled, reg_get, reg_set, set_autostart_path};
 
-use crate::battery::{self, Device};
+use crate::battery::{self, Device, Kind};
 use crate::icon;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
@@ -39,12 +39,19 @@ static MAIN: AtomicUsize = AtomicUsize::new(0);
 static BUSY: AtomicBool = AtomicBool::new(false);
 static WANT: AtomicBool = AtomicBool::new(false);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
-static ICON: AtomicUsize = AtomicUsize::new(0);
 static ALERTS: Mutex<crate::alerts::Tracker> = Mutex::new(crate::alerts::Tracker::new());
-static ADDED: AtomicBool = AtomicBool::new(false);
 /// What the tray currently shows, so an unchanged reading costs nothing.
-type Shown = (Option<u8>, bool, bool, String);
-static SHOWN: Mutex<Option<Shown>> = Mutex::new(None);
+/// One tray icon per shown device (ids 1..=MAX_ICONS), with what it currently displays.
+struct Slot {
+    kind: Kind,
+    pct: Option<u8>,
+    charging: bool,
+    light: bool,
+    tip: String,
+    icon: usize,
+}
+static SLOTS: Mutex<Vec<Slot>> = Mutex::new(Vec::new());
+const MAX_ICONS: usize = 8;
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -184,7 +191,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         WM_CLOSE => {
             // an updated copy asks the old one to leave
-            notify(NIM_DELETE, null_mut(), "");
+            remove_all_icons();
             DestroyWindow(hwnd);
             0
         }
@@ -202,11 +209,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
 
 // ---- tray icon ----
 
-unsafe fn notify(op: u32, icon: HICON, tip: &str) -> bool {
+unsafe fn notify(id: u32, op: u32, icon: HICON, tip: &str) -> bool {
     let mut n: NOTIFYICONDATAW = zeroed();
     n.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
     n.hWnd = main_hwnd();
-    n.uID = 1;
+    n.uID = id;
     n.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     n.uCallbackMessage = WM_TRAY;
     n.hIcon = icon;
@@ -216,23 +223,17 @@ unsafe fn notify(op: u32, icon: HICON, tip: &str) -> bool {
     Shell_NotifyIconW(op, &n) != 0
 }
 
-fn tooltip(devs: &[Device]) -> String {
-    if devs.is_empty() {
-        return "tinybat: no devices shown".into();
+fn tooltip(d: &Device) -> String {
+    match d.reading {
+        Some(r) => format!(
+            "{}  {}%{}{}",
+            d.name,
+            r.percent,
+            if r.charging { " (charging)" } else { "" },
+            if d.stale { " (last seen)" } else { "" }
+        ),
+        None => format!("{}  --", d.name),
     }
-    devs.iter()
-        .map(|d| match d.reading {
-            Some(r) => format!(
-                "{}  {}%{}{}",
-                d.name,
-                r.percent,
-                if r.charging { " +" } else { "" },
-                if d.stale { " (last seen)" } else { "" }
-            ),
-            None => format!("{}  --", d.name),
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 /// Turn the rendered pixels into an HICON.
@@ -287,39 +288,74 @@ fn check_alerts() {
     toast::show(due);
 }
 
+/// Show one icon per shown device (device type + percentage). Only icons whose content
+/// changed are touched. `force` re-adds everything (Explorer restarted).
 unsafe fn apply_icon(force: bool) {
-    let devs = visible();
-    let (pct, charging) = battery::lowest(&devs)
-        .and_then(|d| d.reading)
-        .map(|r| (Some(r.percent), r.charging))
-        .unwrap_or((None, false));
+    let mut devs = visible();
+    devs.sort_by(|a, b| a.id.cmp(&b.id));
+    devs.truncate(MAX_ICONS);
     let light = sys::taskbar_is_light();
-    let tip = tooltip(&devs);
-    let key = (pct, charging, light, tip.clone());
 
-    if !force && ADDED.load(Relaxed) && lock(&SHOWN).as_ref() == Some(&key) {
-        return;
+    let mut want: Vec<(Kind, Option<u8>, bool, String)> = devs
+        .iter()
+        .map(|d| {
+            let r = d.reading;
+            (d.kind, r.map(|r| r.percent), r.is_some_and(|r| r.charging), tooltip(d))
+        })
+        .collect();
+    if want.is_empty() {
+        want.push((Kind::Other, None, false, "tinybat: no devices shown".into()));
     }
 
-    let new_icon = make_icon(&icon::render(pct, charging, light));
-    if new_icon.is_null() {
-        return;
+    let mut slots = lock(&SLOTS);
+    if force {
+        slots.clear(); // Explorer lost them all: add again from scratch
     }
-    let add = force || !ADDED.load(Relaxed);
-    let ok = if add {
-        notify(NIM_ADD, new_icon, &tip)
-    } else {
-        notify(NIM_MODIFY, new_icon, &tip) || notify(NIM_ADD, new_icon, &tip)
-    };
-    ADDED.store(ok, Relaxed);
-    if ok {
-        *lock(&SHOWN) = Some(key);
-        let old = ICON.swap(new_icon as usize, Relaxed);
-        if old != 0 {
-            DestroyIcon(old as HICON);
+    for (i, (kind, pct, charging, tip)) in want.iter().enumerate() {
+        let id = i as u32 + 1;
+        let exists = i < slots.len();
+        if exists {
+            let s = &slots[i];
+            if s.kind == *kind && s.pct == *pct && s.charging == *charging && s.light == light && s.tip == *tip {
+                continue;
+            }
         }
-    } else {
-        DestroyIcon(new_icon);
+        let icon = make_icon(&icon::render(*kind, *pct, *charging, light));
+        if icon.is_null() {
+            continue;
+        }
+        let ok = if exists {
+            notify(id, NIM_MODIFY, icon, tip) || notify(id, NIM_ADD, icon, tip)
+        } else {
+            notify(id, NIM_ADD, icon, tip)
+        };
+        if !ok {
+            DestroyIcon(icon);
+            continue;
+        }
+        let slot = Slot { kind: *kind, pct: *pct, charging: *charging, light, tip: tip.clone(), icon: icon as usize };
+        if exists {
+            let old = std::mem::replace(&mut slots[i], slot);
+            DestroyIcon(old.icon as HICON);
+        } else {
+            slots.push(slot);
+        }
+    }
+    // devices that were hidden or unplugged: remove their icons
+    while slots.len() > want.len() {
+        if let Some(old) = slots.pop() {
+            notify(slots.len() as u32 + 1, NIM_DELETE, null_mut(), "");
+            DestroyIcon(old.icon as HICON);
+        }
+    }
+}
+
+/// Remove every tray icon (on exit).
+unsafe fn remove_all_icons() {
+    let mut slots = lock(&SLOTS);
+    while let Some(old) = slots.pop() {
+        notify(slots.len() as u32 + 1, NIM_DELETE, null_mut(), "");
+        DestroyIcon(old.icon as HICON);
     }
 }
 
@@ -367,7 +403,7 @@ unsafe fn show_menu(hwnd: HWND) {
         ID_ALERTS => crate::settings::set_alerts(!alerts),
         ID_PROBE => crate::probe::run_in_app(),
         ID_QUIT => {
-            notify(NIM_DELETE, null_mut(), "");
+            remove_all_icons();
             DestroyWindow(hwnd);
         }
         _ => {}

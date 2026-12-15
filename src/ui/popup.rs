@@ -6,7 +6,7 @@ use super::sys::{dpi, wide};
 use crate::battery::{Device, Kind};
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
@@ -16,6 +16,9 @@ const CLASS: &str = "TinyBatPopup";
 static POPUP: AtomicUsize = AtomicUsize::new(0);
 static INSTANCE: AtomicUsize = AtomicUsize::new(0);
 static CLOSED_AT: AtomicU64 = AtomicU64::new(0);
+static OPENED_AT: AtomicU64 = AtomicU64::new(0);
+/// Set by drawing when some name is too long, so the timer knows to keep repainting.
+pub(super) static OVERFLOW: AtomicBool = AtomicBool::new(false);
 
 const fn rgb(r: u32, g: u32, b: u32) -> u32 {
     r | g << 8 | b << 16
@@ -95,6 +98,8 @@ unsafe fn open() {
         return;
     }
     POPUP.store(hwnd as usize, Relaxed);
+    OPENED_AT.store(GetTickCount64(), Relaxed);
+    SetTimer(hwnd, 1, 60, None);
     ShowWindow(hwnd, SW_SHOW);
     SetForegroundWindow(hwnd);
 }
@@ -119,6 +124,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             0
         }
         WM_ERASEBKGND => 1,
+        WM_TIMER => {
+            if OVERFLOW.load(Relaxed) {
+                InvalidateRect(hwnd, null(), 0);
+            }
+            0
+        }
         WM_ACTIVATE => {
             if (wp & 0xFFFF) as u32 == WA_INACTIVE {
                 DestroyWindow(hwnd);
@@ -161,11 +172,31 @@ pub(super) unsafe fn fill(hdc: HDC, r: &RECT, color: u32) {
     DeleteObject(brush);
 }
 
-unsafe fn paint(hwnd: HWND) {
+/// Draw into an off-screen bitmap and copy it over, so animated text does not flicker.
+pub(super) unsafe fn paint_buffered(hwnd: HWND, draw: impl FnOnce(HDC, RECT)) {
     let mut ps: PAINTSTRUCT = zeroed();
-    let hdc = BeginPaint(hwnd, &mut ps);
+    let screen = BeginPaint(hwnd, &mut ps);
     let mut rc: RECT = zeroed();
     GetClientRect(hwnd, &mut rc);
+    let (w, h) = (rc.right - rc.left, rc.bottom - rc.top);
+    let mem = CreateCompatibleDC(screen);
+    let bmp = CreateCompatibleBitmap(screen, w, h);
+    let old = SelectObject(mem, bmp);
+    draw(mem, rc);
+    BitBlt(screen, 0, 0, w, h, mem, 0, 0, SRCCOPY);
+    SelectObject(mem, old);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+    EndPaint(hwnd, &ps);
+}
+
+unsafe fn paint(hwnd: HWND) {
+    paint_buffered(hwnd, |hdc, rc| paint_into(hdc, rc));
+}
+
+unsafe fn paint_into(hdc: HDC, rc: RECT) {
+    OVERFLOW.store(false, Relaxed);
+    let scroll_ms = GetTickCount64().saturating_sub(OPENED_AT.load(Relaxed));
     let d = dpi();
     let p = |v: i32| v * d / 96;
     let devs = super::devices();
@@ -217,7 +248,7 @@ unsafe fn paint(hwnd: HWND) {
         let top = p(12) + i as i32 * p(48);
         let right = rc.right - p(16);
         draw_glyph(hdc, dev.kind, p(16), top + p(12), d);
-        draw_row(hdc, dev, hidden, top, right, d, regular, bold);
+        draw_row(hdc, dev, hidden, top, right, d, scroll_ms, regular, bold);
     }
 
     if !devs.is_empty() {
@@ -238,7 +269,6 @@ unsafe fn paint(hwnd: HWND) {
     SelectObject(hdc, old_font);
     DeleteObject(regular);
     DeleteObject(bold);
-    EndPaint(hwnd, &ps);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -249,6 +279,7 @@ pub(super) unsafe fn draw_row(
     top: i32,
     right: i32,
     d: i32,
+    scroll_ms: u64,
     regular: HFONT,
     bold: HFONT,
 ) {
@@ -265,13 +296,22 @@ pub(super) unsafe fn draw_row(
         right: right - p(64),
         bottom: top + p(28),
     };
-    DrawTextW(
-        hdc,
-        name.as_ptr(),
-        -1,
-        &mut r,
-        DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
-    );
+    let avail = r.right - r.left;
+    let mut size: SIZE = zeroed();
+    GetTextExtentPoint32W(hdc, name.as_ptr(), (name.len() - 1) as i32, &mut size);
+    if size.cx <= avail {
+        DrawTextW(hdc, name.as_ptr(), -1, &mut r, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+    } else {
+        // too long: glide the full name across (see marquee.rs)
+        OVERFLOW.store(true, Relaxed);
+        let shift = crate::marquee::offset(scroll_ms, size.cx - avail + p(4));
+        let saved = SaveDC(hdc);
+        IntersectClipRect(hdc, r.left, r.top, r.right, r.bottom);
+        r.left -= shift;
+        r.right = r.left + size.cx + p(8);
+        DrawTextW(hdc, name.as_ptr(), -1, &mut r, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+        RestoreDC(hdc, saved);
+    }
 
     // percentage, right aligned
     SelectObject(hdc, bold);
