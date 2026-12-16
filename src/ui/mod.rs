@@ -5,7 +5,9 @@ mod popup;
 mod sys;
 mod toast;
 
-pub(crate) use sys::{autostart_command, autostart_enabled, reg_get, reg_set, set_autostart_path};
+pub(crate) use sys::{
+    autostart_command, autostart_enabled, reg_get, reg_set, set_autostart_path,
+};
 
 use crate::battery::{self, Device, Kind};
 use crate::icon;
@@ -31,7 +33,11 @@ const ID_AUTOSTART: usize = 2;
 const ID_QUIT: usize = 3;
 const ID_ALERTS: usize = 4;
 const ID_PROBE: usize = 5;
-const ID_STYLE: usize = 6;
+const ID_STYLE_PICTURE: usize = 10;
+const ID_STYLE_NUMBER: usize = 11;
+const ID_STYLE_FLIP: usize = 12;
+const ID_ABOUT: usize = 14;
+const ID_DEV_BASE: usize = 100;
 /// Batteries drain slowly, so once a minute is plenty.
 const POLL_MS: u32 = 60_000;
 
@@ -39,6 +45,9 @@ static DEVICES: Mutex<Vec<Device>> = Mutex::new(Vec::new());
 static MAIN: AtomicUsize = AtomicUsize::new(0);
 static BUSY: AtomicBool = AtomicBool::new(false);
 static WANT: AtomicBool = AtomicBool::new(false);
+/// Flip style: false = picture face, true = number face.
+static PHASE: AtomicBool = AtomicBool::new(false);
+const FLIP_MS: u32 = 3000;
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static ALERTS: Mutex<crate::alerts::Tracker> = Mutex::new(crate::alerts::Tracker::new());
 /// What the tray currently shows, so an unchanged reading costs nothing.
@@ -159,6 +168,7 @@ pub fn run() {
         crate::g522::set_on_change(refresh);
         refresh();
         SetTimer(hwnd, 1, POLL_MS, None);
+        SetTimer(hwnd, 2, FLIP_MS, None);
 
         let mut msg: MSG = zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
@@ -177,6 +187,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             0
         }
         WM_TIMER => {
+            if wp == 2 {
+                if crate::settings::style() == crate::settings::Style::Flip {
+                    PHASE.fetch_xor(true, Relaxed);
+                    apply_icon(false);
+                }
+                return 0;
+            }
             refresh();
             0
         }
@@ -186,6 +203,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 WM_RBUTTONUP => show_menu(hwnd),
                 _ => {}
             }
+            0
+        }
+        WM_DISPLAYCHANGE => {
+            apply_icon(false);
             0
         }
         WM_SETTINGCHANGE => {
@@ -294,11 +315,16 @@ fn check_alerts() {
 /// Show one icon per shown device (device type + percentage). Only icons whose content
 /// changed are touched. `force` re-adds everything (Explorer restarted).
 unsafe fn apply_icon(force: bool) {
+    use crate::settings::Style;
     let mut devs = visible();
     devs.sort_by(|a, b| a.id.cmp(&b.id));
     devs.truncate(MAX_ICONS);
     let light = sys::taskbar_is_light();
-    let number = crate::settings::number_style();
+    let number = match crate::settings::style() {
+        Style::Picture => false,
+        Style::Number => true,
+        Style::Flip => PHASE.load(Relaxed),
+    };
     let size = (GetSystemMetrics(SM_CXSMICON).clamp(16, 64)) as usize;
 
     let mut want: Vec<(Kind, Option<u8>, bool, String)> = devs
@@ -327,7 +353,7 @@ unsafe fn apply_icon(force: bool) {
             }
         }
         let icon = if number {
-            make_icon(&icon::render(*kind, *pct, *charging, light), icon::SIZE)
+            make_icon(&icon::render(*pct, *charging, light), icon::SIZE)
         } else {
             make_icon(&crate::gauge::render(*kind, *pct, *charging, light, size), size)
         };
@@ -375,26 +401,39 @@ unsafe fn show_menu(hwnd: HWND) {
     let menu = CreatePopupMenu();
     let on = sys::autostart_enabled();
     let alerts = crate::settings::alerts_on();
+    let style = crate::settings::style();
+    let check = |c: bool| if c { MF_CHECKED } else { 0 };
     AppendMenuW(menu, MF_STRING, ID_REFRESH, wide("Refresh").as_ptr());
-    AppendMenuW(
-        menu,
-        MF_STRING | if on { MF_CHECKED } else { 0 },
-        ID_AUTOSTART,
-        wide("Start with Windows").as_ptr(),
-    );
-    AppendMenuW(
-        menu,
-        MF_STRING | if alerts { MF_CHECKED } else { 0 },
-        ID_ALERTS,
-        wide("Low battery alerts").as_ptr(),
-    );
-    AppendMenuW(
-        menu,
-        MF_STRING | if crate::settings::number_style() { MF_CHECKED } else { 0 },
-        ID_STYLE,
-        wide("Show number on icon").as_ptr(),
-    );
+
+    // Devices: the main place to show or hide a device
+    let mut all = devices();
+    all.sort_by_key(|d| d.name.to_lowercase());
+    let devmenu = CreatePopupMenu();
+    if all.is_empty() {
+        AppendMenuW(devmenu, MF_STRING | MF_GRAYED, 0, wide("No devices found").as_ptr());
+    }
+    for (i, d) in all.iter().enumerate() {
+        let shown = !crate::settings::is_hidden(&d.id);
+        let text = match d.reading {
+            Some(r) => format!("{}  {}%", d.name, r.percent),
+            None => d.name.clone(),
+        };
+        AppendMenuW(devmenu, MF_STRING | check(shown), ID_DEV_BASE + i, wide(&text).as_ptr());
+    }
+    AppendMenuW(menu, MF_POPUP, devmenu as usize, wide("Devices").as_ptr());
+
+    let display = CreatePopupMenu();
+    use crate::settings::Style;
+    AppendMenuW(display, MF_STRING | check(style == Style::Flip), ID_STYLE_FLIP, wide("Picture and number (flips every 3 s)").as_ptr());
+    AppendMenuW(display, MF_STRING | check(style == Style::Picture), ID_STYLE_PICTURE, wide("Picture only").as_ptr());
+    AppendMenuW(display, MF_STRING | check(style == Style::Number), ID_STYLE_NUMBER, wide("Number only").as_ptr());
+    AppendMenuW(menu, MF_POPUP, display as usize, wide("Icon style").as_ptr());
+
+    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+    AppendMenuW(menu, MF_STRING | check(on), ID_AUTOSTART, wide("Start with Windows").as_ptr());
+    AppendMenuW(menu, MF_STRING | check(alerts), ID_ALERTS, wide("Low battery alerts").as_ptr());
     AppendMenuW(menu, MF_STRING, ID_PROBE, wide("Run device probe...").as_ptr());
+    AppendMenuW(menu, MF_STRING, ID_ABOUT, wide("About tinybat").as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     AppendMenuW(menu, MF_STRING, ID_QUIT, wide("Quit").as_ptr());
 
@@ -411,16 +450,31 @@ unsafe fn show_menu(hwnd: HWND) {
         null(),
     );
     PostMessageW(hwnd, WM_NULL, 0, 0);
-    DestroyMenu(menu);
+    DestroyMenu(menu); // also destroys the submenus
 
-    match cmd as usize {
+    let cmd = cmd as usize;
+    if cmd >= ID_DEV_BASE {
+        if let Some(d) = all.get(cmd - ID_DEV_BASE) {
+            crate::settings::toggle_hidden(&d.id);
+            apply_icon(false);
+            popup::refresh();
+        }
+        return;
+    }
+    match cmd {
         ID_REFRESH => refresh(),
         ID_AUTOSTART => sys::set_autostart(!on),
         ID_ALERTS => crate::settings::set_alerts(!alerts),
-        ID_STYLE => {
-            crate::settings::set_number_style(!crate::settings::number_style());
+        ID_STYLE_PICTURE | ID_STYLE_NUMBER | ID_STYLE_FLIP => {
+            use crate::settings::Style;
+            crate::settings::set_style(match cmd {
+                ID_STYLE_PICTURE => Style::Picture,
+                ID_STYLE_NUMBER => Style::Number,
+                _ => Style::Flip,
+            });
             apply_icon(false);
         }
+        ID_ABOUT => about(hwnd),
         ID_PROBE => crate::probe::run_in_app(),
         ID_QUIT => {
             remove_all_icons();
@@ -428,4 +482,35 @@ unsafe fn show_menu(hwnd: HWND) {
         }
         _ => {}
     }
+}
+
+/// Version and support info.
+unsafe fn about(hwnd: HWND) {
+    let exe = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
+    let text = format!(
+        "tinybat {}\n\
+         A tiny battery indicator for wireless devices.\n\n\
+         Devices found right now: {}\n\n\
+         Supported\n\
+         - Pulsar wireless mice (tested)\n\
+         - Logitech G522 LIGHTSPEED headset (tested)\n\
+         - Logitech mice and keyboards via HID++ (untested)\n\
+         - Razer wireless mice (untested)\n\
+         - HyperX Cloud Alpha Wireless / Cloud II Wireless, Moondrop GM01 Pro (untested)\n\
+         - Any Bluetooth device that reports a battery to Windows\n\n\
+         Installed at: {}\n\
+         Settings: HKCU\\Software\\tinybat   Names: tinybat.ini next to the exe\n\n\
+         MIT license. github.com/Haqeeqatsm/tinybat",
+        env!("CARGO_PKG_VERSION"),
+        devices().len(),
+        exe
+    );
+    MessageBoxW(
+        hwnd,
+        wide(&text).as_ptr(),
+        wide("About tinybat").as_ptr(),
+        MB_OK | MB_ICONINFORMATION,
+    );
 }

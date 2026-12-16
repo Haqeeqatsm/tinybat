@@ -24,30 +24,32 @@ the file in an issue.
 
 ## What you see
 
-- **Tray icons**: one icon per shown device. Each is a big picture of the device (mouse,
-  keyboard, headset, phone, tablet, generic) that fills up from the bottom like a gauge,
-  with the empty part faint. The fill color shows the level: green above 50%, amber
-  20% to 50%, red below 20% (darker shades on a light taskbar). It is drawn at your real
-  tray size, so it stays sharp at any display scaling.
-  - a white lightning bolt on the picture means charging
-  - a plain faint picture means no reading yet
-  - Right-click > **Show number on icon** switches to the percentage as digits instead
-  - **Windows 11 note:** Windows tucks new tray icons into the overflow (^) menu. Open
-    Settings > Personalization > Taskbar > Other system tray icons and switch tinybat on,
-    or drag the icons out of the overflow menu once.
-  - Hide a device with the popup (below) and its icon disappears. Up to 8 icons.
+- **Tray icons**: one square icon per shown device, so every battery is visible at a glance
+  and nothing extra is added to the taskbar. Each icon has two faces:
+  - the **picture**: a big mouse, keyboard, headset, phone, tablet or generic shape that
+    fills up from the bottom like a gauge (the empty part is faint), colored by level:
+    green above 50%, amber 20% to 50%, red below 20% (darker shades on a light taskbar).
+    A white bolt on it means charging.
+  - the **number**: the percentage as big digits in the same color (underlined while
+    charging, a solid block with cut-out digits at 15% or less).
+  - Right-click > **Icon style**: *Picture and number* (flips every 3 seconds, the
+    default), *Picture only* or *Number only*.
+  - **Windows 11** tucks new tray icons into the overflow (^) menu: switch tinybat on under
+    Settings > Personalization > Taskbar > Other system tray icons, or drag the icons out
+    once.
 - **Hover**: a tooltip for that device.
 - **Left-click**: a small black-and-white popup with one row per device (icon, name,
   percentage, bar). Names too long to fit slowly scroll across so you can read them
   in full. It closes when you click away or press Esc, and holds no memory
   while closed.
-  - **Click a device row** to show or hide it in the tray icon, tooltip and alerts. Hidden
-    devices stay in the popup, greyed out. The choice is remembered.
+  - The small **x** on a row hides that device everywhere (tray, popup, alerts).
+    To bring it back: right-click > **Devices** and tick it. That menu is the main place
+    to choose which devices are shown. The choice is remembered.
 - **Low battery notice**: when a shown device reaches 20% (and again at 10%) a small
   black card pops up above the taskbar for a few seconds. It does not steal focus; click
   it to dismiss. Not shown while charging, and it re-arms once the battery is above 25%.
-- **Right-click**: Refresh, Start with Windows, Low battery alerts, Show number on icon, Run device probe...,
-  Quit.
+- **Right-click**: Refresh, Devices, Icon style, Start with Windows, Low battery alerts, Run device probe...,
+  About tinybat, Quit.
 
 ## Install
 

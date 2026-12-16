@@ -1,12 +1,41 @@
-//! Things the user can switch: which devices are hidden from the tray icon and the
-//! alerts, and whether low-battery alerts are on. The pure parts are tested everywhere;
-//! the registry is only touched on Windows.
+//! Things the user can switch: which devices are hidden, whether low-battery alerts are
+//! on, and what the tray icons show. The pure parts are tested everywhere; the registry
+//! is only touched on Windows.
 
 use std::sync::Mutex;
 
 static HIDDEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static ALERTS: Mutex<bool> = Mutex::new(true);
-static NUMBER: Mutex<bool> = Mutex::new(false);
+static STYLE: Mutex<Style> = Mutex::new(Style::Flip);
+
+/// What a tray icon shows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Style {
+    /// the device picture, filled like a gauge
+    Picture,
+    /// the percentage as big digits
+    Number,
+    /// flips between the two every few seconds
+    Flip,
+}
+
+impl Style {
+    pub fn name(self) -> &'static str {
+        match self {
+            Style::Picture => "picture",
+            Style::Number => "number",
+            Style::Flip => "flip",
+        }
+    }
+
+    pub fn parse(s: &str) -> Style {
+        match s.trim() {
+            "picture" | "gauge" => Style::Picture,
+            "number" => Style::Number,
+            _ => Style::Flip,
+        }
+    }
+}
 
 pub fn parse_hidden(s: &str) -> Vec<String> {
     s.split('\n')
@@ -31,22 +60,21 @@ pub fn alerts_on() -> bool {
     *lock(&ALERTS)
 }
 
-/// true = show the percentage as digits on the icon instead of the picture gauge.
-pub fn number_style() -> bool {
-    *lock(&NUMBER)
+pub fn style() -> Style {
+    *lock(&STYLE)
 }
 
 #[cfg(windows)]
 pub fn load() {
     *lock(&HIDDEN) = crate::ui::reg_get("hidden").map(|s| parse_hidden(&s)).unwrap_or_default();
     *lock(&ALERTS) = crate::ui::reg_get("alerts").map(|s| s != "0").unwrap_or(true);
-    *lock(&NUMBER) = crate::ui::reg_get("style").is_some_and(|s| s == "number");
+    *lock(&STYLE) = crate::ui::reg_get("style").map(|s| Style::parse(&s)).unwrap_or(Style::Flip);
 }
 
 #[cfg(windows)]
-pub fn set_number_style(on: bool) {
-    *lock(&NUMBER) = on;
-    crate::ui::reg_set("style", if on { "number" } else { "gauge" });
+pub fn set_style(style: Style) {
+    *lock(&STYLE) = style;
+    crate::ui::reg_set("style", style.name());
 }
 
 #[cfg(windows)]
@@ -72,6 +100,15 @@ pub fn set_alerts(on: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn style_names_round_trip() {
+        for s in [Style::Picture, Style::Number, Style::Flip] {
+            assert_eq!(Style::parse(s.name()), s);
+        }
+        assert_eq!(Style::parse("gauge"), Style::Picture); // setting from v0.3.x
+        assert_eq!(Style::parse("nonsense"), Style::Flip);
+    }
 
     #[test]
     fn hidden_round_trip() {
