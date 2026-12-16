@@ -7,8 +7,6 @@ use std::sync::Mutex;
 static HIDDEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static ALERTS: Mutex<bool> = Mutex::new(true);
 static NUMBER: Mutex<bool> = Mutex::new(false);
-static BAR: Mutex<bool> = Mutex::new(true);
-static BAR_LIGHT: Mutex<bool> = Mutex::new(false);
 
 pub fn parse_hidden(s: &str) -> Vec<String> {
     s.split('\n')
@@ -33,16 +31,6 @@ pub fn alerts_on() -> bool {
     *lock(&ALERTS)
 }
 
-/// true = the wide bar next to the tray; false = one small tray icon per device.
-pub fn bar_mode() -> bool {
-    *lock(&BAR)
-}
-
-/// true = light bar (dark text with a white outline); false = dark bar.
-pub fn bar_light() -> bool {
-    *lock(&BAR_LIGHT)
-}
-
 /// true = show the percentage as digits on the icon instead of the picture gauge.
 pub fn number_style() -> bool {
     *lock(&NUMBER)
@@ -53,23 +41,6 @@ pub fn load() {
     *lock(&HIDDEN) = crate::ui::reg_get("hidden").map(|s| parse_hidden(&s)).unwrap_or_default();
     *lock(&ALERTS) = crate::ui::reg_get("alerts").map(|s| s != "0").unwrap_or(true);
     *lock(&NUMBER) = crate::ui::reg_get("style").is_some_and(|s| s == "number");
-    *lock(&BAR) = crate::ui::reg_get("display").map(|s| s != "icons").unwrap_or(true);
-    *lock(&BAR_LIGHT) = match crate::ui::reg_get("bartheme") {
-        Some(s) => s == "light",
-        None => crate::ui::taskbar_is_light(),
-    };
-}
-
-#[cfg(windows)]
-pub fn set_bar_mode(on: bool) {
-    *lock(&BAR) = on;
-    crate::ui::reg_set("display", if on { "bar" } else { "icons" });
-}
-
-#[cfg(windows)]
-pub fn set_bar_light(light: bool) {
-    *lock(&BAR_LIGHT) = light;
-    crate::ui::reg_set("bartheme", if light { "light" } else { "dark" });
 }
 
 #[cfg(windows)]

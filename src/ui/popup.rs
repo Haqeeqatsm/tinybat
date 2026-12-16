@@ -78,7 +78,7 @@ pub fn toggle() {
 
 unsafe fn open() {
     super::refresh();
-    let (x, y, w, h) = placement(super::visible().len());
+    let (x, y, w, h) = placement(super::devices().len());
     let class = wide(CLASS);
     let hwnd = CreateWindowExW(
         WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
@@ -111,7 +111,7 @@ pub fn refresh() {
         if hwnd.is_null() {
             return;
         }
-        let (x, y, w, h) = placement(super::visible().len());
+        let (x, y, w, h) = placement(super::devices().len());
         SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
         InvalidateRect(hwnd, null(), 0);
     }
@@ -137,19 +137,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             0
         }
         WM_LBUTTONUP => {
-            // the small x at the right of a row hides that device (re-enable it from the
-            // right-click menu > Devices)
-            let x = (lp & 0xFFFF) as i16 as i32;
             let y = ((lp >> 16) & 0xFFFF) as i16 as i32;
-            let d = dpi();
-            let mut rc: RECT = zeroed();
-            GetClientRect(hwnd, &mut rc);
-            if x >= rc.right - 36 * d / 96 && y >= 12 * d / 96 {
-                let row = ((y - 12 * d / 96) / (48 * d / 96)) as usize;
-                if let Some(dev) = super::visible().get(row) {
+            let row = (y - 12 * dpi() / 96) / (48 * dpi() / 96);
+            let devs = super::devices();
+            if y >= 12 * dpi() / 96 {
+                if let Some(dev) = devs.get(row as usize) {
                     crate::settings::toggle_hidden(&dev.id);
                     super::apply_icon_now();
-                    refresh();
+                    InvalidateRect(hwnd, null(), 0);
                 }
             }
             0
@@ -204,8 +199,7 @@ unsafe fn paint_into(hdc: HDC, rc: RECT) {
     let scroll_ms = GetTickCount64().saturating_sub(OPENED_AT.load(Relaxed));
     let d = dpi();
     let p = |v: i32| v * d / 96;
-    let devs = super::visible();
-    let all_hidden = devs.is_empty() && !super::devices().is_empty();
+    let devs = super::devices();
 
     fill(hdc, &rc, 0);
     let border = CreateSolidBrush(BORDER);
@@ -239,11 +233,7 @@ unsafe fn paint_into(hdc: HDC, rc: RECT) {
     if devs.is_empty() {
         SetTextColor(hdc, DIM);
         let mut r = rc;
-        let text = wide(if all_hidden {
-            "All devices hidden. Right-click > Devices"
-        } else {
-            "No devices found"
-        });
+        let text = wide("No devices found");
         DrawTextW(
             hdc,
             text.as_ptr(),
@@ -254,11 +244,11 @@ unsafe fn paint_into(hdc: HDC, rc: RECT) {
     }
 
     for (i, dev) in devs.iter().enumerate() {
+        let hidden = crate::settings::is_hidden(&dev.id);
         let top = p(12) + i as i32 * p(48);
-        let right = rc.right - p(36);
+        let right = rc.right - p(16);
         draw_glyph(hdc, dev.kind, p(16), top + p(12), d);
-        draw_row(hdc, dev, false, top, right, d, scroll_ms, regular, bold);
-        draw_hide_x(hdc, rc.right - p(28), top + p(8), d);
+        draw_row(hdc, dev, hidden, top, right, d, scroll_ms, regular, bold);
     }
 
     if !devs.is_empty() {
@@ -271,7 +261,7 @@ unsafe fn paint_into(hdc: HDC, rc: RECT) {
             right: rc.right - p(16),
             bottom: rc.bottom,
         };
-        let hint = wide("x hides a device. Right-click > Devices to restore");
+        let hint = wide("click a device to show/hide it in the tray");
         DrawTextW(hdc, hint.as_ptr(), -1, &mut r, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(hdc, regular);
         DeleteObject(small);
@@ -384,19 +374,6 @@ pub(super) unsafe fn draw_row(
         };
         fill(hdc, &filled, if dim { DIM } else { WHITE });
     }
-}
-
-/// The small x that hides a device (12x12 at 96 dpi).
-unsafe fn draw_hide_x(hdc: HDC, x: i32, y: i32, d: i32) {
-    let p = |v: i32| v * d / 96;
-    let pen = CreatePen(PS_SOLID, (d / 72).max(1), DIM);
-    let old = SelectObject(hdc, pen);
-    MoveToEx(hdc, x + p(2), y + p(2), null_mut());
-    LineTo(hdc, x + p(12), y + p(12));
-    MoveToEx(hdc, x + p(12), y + p(2), null_mut());
-    LineTo(hdc, x + p(2), y + p(12));
-    SelectObject(hdc, old);
-    DeleteObject(pen);
 }
 
 /// 24x24 (at 96 dpi) outline icons, drawn with a handful of GDI calls.
