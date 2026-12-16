@@ -12,7 +12,6 @@ pub(crate) use sys::{
 };
 
 use crate::battery::{self, Device, Kind};
-use crate::icon;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
@@ -35,9 +34,6 @@ const ID_AUTOSTART: usize = 2;
 const ID_QUIT: usize = 3;
 const ID_ALERTS: usize = 4;
 const ID_PROBE: usize = 5;
-const ID_STYLE_PICTURE: usize = 10;
-const ID_STYLE_NUMBER: usize = 11;
-const ID_STYLE_FLIP: usize = 12;
 const ID_MODE_BAR: usize = 20;
 const ID_MODE_ICONS: usize = 21;
 const ID_THEME_DARK: usize = 22;
@@ -51,19 +47,16 @@ static DEVICES: Mutex<Vec<Device>> = Mutex::new(Vec::new());
 static MAIN: AtomicUsize = AtomicUsize::new(0);
 static BUSY: AtomicBool = AtomicBool::new(false);
 static WANT: AtomicBool = AtomicBool::new(false);
-/// Flip style: false = picture face, true = number face.
-static PHASE: AtomicBool = AtomicBool::new(false);
-const FLIP_MS: u32 = 3000;
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static ALERTS: Mutex<crate::alerts::Tracker> = Mutex::new(crate::alerts::Tracker::new());
 /// What the tray currently shows, so an unchanged reading costs nothing.
 /// One tray icon per shown device (ids 1..=MAX_ICONS), with what it currently displays.
 struct Slot {
     kind: Kind,
+    name: String,
     pct: Option<u8>,
     charging: bool,
     light: bool,
-    number: bool,
     size: usize,
     tip: String,
     icon: usize,
@@ -175,7 +168,6 @@ pub fn run() {
         crate::g522::set_on_change(refresh);
         refresh();
         SetTimer(hwnd, 1, POLL_MS, None);
-        SetTimer(hwnd, 2, FLIP_MS, None);
 
         let mut msg: MSG = zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
@@ -194,13 +186,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             0
         }
         WM_TIMER => {
-            if wp == 2 {
-                if crate::settings::style() == crate::settings::Style::Flip {
-                    PHASE.fetch_xor(true, Relaxed);
-                    apply_icon(false);
-                }
-                return 0;
-            }
             refresh();
             0
         }
@@ -320,19 +305,14 @@ fn check_alerts() {
     toast::show(due);
 }
 
-/// Show one icon per shown device (device type + percentage). Only icons whose content
-/// changed are touched. `force` re-adds everything (Explorer restarted).
+/// Show one static icon per shown device (outline, device glyph, name, percentage, bolt
+/// while charging). Only icons whose content changed are redrawn, so nothing runs on a
+/// timer. `force` re-adds everything (Explorer restarted).
 unsafe fn apply_icon(force: bool) {
-    use crate::settings::Style;
     let mut devs = visible();
     devs.sort_by(|a, b| a.id.cmp(&b.id));
     devs.truncate(MAX_ICONS);
     let light = sys::taskbar_is_light();
-    let number = match crate::settings::style() {
-        Style::Picture => false,
-        Style::Number => true,
-        Style::Flip => PHASE.load(Relaxed),
-    };
     let size = (GetSystemMetrics(SM_CXSMICON).clamp(16, 64)) as usize;
 
     // Bar mode: the bar (inside the taskbar) shows every device and one small tray icon (the
@@ -349,7 +329,7 @@ unsafe fn apply_icon(force: bool) {
     } else {
         devs.iter().collect()
     };
-    let mut want: Vec<(Kind, Option<u8>, bool, String)> = tray_devs
+    let mut want: Vec<(Kind, String, Option<u8>, bool, String)> = tray_devs
         .iter()
         .map(|d| {
             let r = d.reading;
@@ -358,32 +338,28 @@ unsafe fn apply_icon(force: bool) {
             } else {
                 tooltip(d)
             };
-            (d.kind, r.map(|r| r.percent), r.is_some_and(|r| r.charging), tip)
+            (d.kind, d.name.clone(), r.map(|r| r.percent), r.is_some_and(|r| r.charging), tip)
         })
         .collect();
     if want.is_empty() {
-        want.push((Kind::Other, None, false, "tinybat: no devices shown".into()));
+        want.push((Kind::Other, "tinybat".into(), None, false, "tinybat: no devices shown".into()));
     }
 
     let mut slots = lock(&SLOTS);
     if force {
         slots.clear(); // Explorer lost them all: add again from scratch
     }
-    for (i, (kind, pct, charging, tip)) in want.iter().enumerate() {
+    for (i, (kind, name, pct, charging, tip)) in want.iter().enumerate() {
         let id = i as u32 + 1;
         let exists = i < slots.len();
         if exists {
             let s = &slots[i];
-            if s.kind == *kind && s.pct == *pct && s.charging == *charging && s.light == light
-                && s.number == number && s.size == size && s.tip == *tip {
+            if s.kind == *kind && s.name == *name && s.pct == *pct && s.charging == *charging
+                && s.light == light && s.size == size && s.tip == *tip {
                 continue;
             }
         }
-        let icon = if number {
-            make_icon(&icon::render(*pct, *charging, light), icon::SIZE)
-        } else {
-            make_icon(&crate::gauge::render(*kind, *pct, *charging, light, size), size)
-        };
+        let icon = make_icon(&crate::face::render(*kind, name, *pct, *charging, light, size), size);
         if icon.is_null() {
             continue;
         }
@@ -396,7 +372,7 @@ unsafe fn apply_icon(force: bool) {
             DestroyIcon(icon);
             continue;
         }
-        let slot = Slot { kind: *kind, pct: *pct, charging: *charging, light, number, size, tip: tip.clone(), icon: icon as usize };
+        let slot = Slot { kind: *kind, name: name.clone(), pct: *pct, charging: *charging, light, size, tip: tip.clone(), icon: icon as usize };
         if exists {
             let old = std::mem::replace(&mut slots[i], slot);
             DestroyIcon(old.icon as HICON);
@@ -428,7 +404,6 @@ unsafe fn show_menu(hwnd: HWND) {
     let menu = CreatePopupMenu();
     let on = sys::autostart_enabled();
     let alerts = crate::settings::alerts_on();
-    let style = crate::settings::style();
     let check = |c: bool| if c { MF_CHECKED } else { 0 };
     AppendMenuW(menu, MF_STRING, ID_REFRESH, wide("Refresh").as_ptr());
 
@@ -450,17 +425,12 @@ unsafe fn show_menu(hwnd: HWND) {
     AppendMenuW(menu, MF_POPUP, devmenu as usize, wide("Devices").as_ptr());
 
     let display = CreatePopupMenu();
-    use crate::settings::Style;
     let (bar_mode, bar_light) = (crate::settings::bar_mode(), crate::settings::bar_light());
     AppendMenuW(display, MF_STRING | check(bar_mode), ID_MODE_BAR, wide("Bar in the taskbar").as_ptr());
     AppendMenuW(display, MF_STRING | check(!bar_mode), ID_MODE_ICONS, wide("Tray icons").as_ptr());
     AppendMenuW(display, MF_SEPARATOR, 0, null());
     AppendMenuW(display, MF_STRING | check(!bar_light), ID_THEME_DARK, wide("Bar theme: Dark").as_ptr());
     AppendMenuW(display, MF_STRING | check(bar_light), ID_THEME_LIGHT, wide("Bar theme: Light").as_ptr());
-    AppendMenuW(display, MF_SEPARATOR, 0, null());
-    AppendMenuW(display, MF_STRING | check(style == Style::Flip), ID_STYLE_FLIP, wide("Tray icons: picture and number").as_ptr());
-    AppendMenuW(display, MF_STRING | check(style == Style::Picture), ID_STYLE_PICTURE, wide("Tray icons: picture only").as_ptr());
-    AppendMenuW(display, MF_STRING | check(style == Style::Number), ID_STYLE_NUMBER, wide("Tray icons: number only").as_ptr());
     AppendMenuW(menu, MF_POPUP, display as usize, wide("Display").as_ptr());
 
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
@@ -499,15 +469,6 @@ unsafe fn show_menu(hwnd: HWND) {
         ID_REFRESH => refresh(),
         ID_AUTOSTART => sys::set_autostart(!on),
         ID_ALERTS => crate::settings::set_alerts(!alerts),
-        ID_STYLE_PICTURE | ID_STYLE_NUMBER | ID_STYLE_FLIP => {
-            use crate::settings::Style;
-            crate::settings::set_style(match cmd {
-                ID_STYLE_PICTURE => Style::Picture,
-                ID_STYLE_NUMBER => Style::Number,
-                _ => Style::Flip,
-            });
-            apply_icon(false);
-        }
         ID_MODE_BAR | ID_MODE_ICONS => {
             crate::settings::set_bar_mode(cmd == ID_MODE_BAR);
             apply_icon(false);

@@ -8,6 +8,7 @@ mod g522;
 mod headsets;
 mod hidpp;
 mod logitech;
+mod face;
 mod gauge;
 mod icon;
 mod install;

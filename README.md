@@ -39,10 +39,17 @@ the file in an issue.
     Windows 11 builds, or not show at all with the taskbar on the left or right edge; in
     that case tinybat falls back to tray icons automatically. Display > Tray icons
     switches manually.
-- **Tray icons mode**: one square icon per device with two faces, a gauge picture and the
-  big number (flipping every 3 seconds by default; choose picture or number only in the
-  Display menu). **Windows 11** hides new tray icons in the overflow (^) menu: switch
-  tinybat on under Settings > Personalization > Taskbar > Other system tray icons.
+- **Tray icons mode**: one static square icon per device, drawn at the real tray size so it
+  stays sharp: a rounded outline, the device glyph (mouse, headset, keyboard, phone, tablet,
+  other), the short device name and the battery number, big. A bolt next to the glyph means
+  charging. The outline and text are white on a dark taskbar and black on a light one, and
+  the whole icon turns red below 20% (not while charging). It only redraws when the reading,
+  charging state or taskbar theme changes: no flipping, no timer.
+  - Windows only gives a tray icon 16 to 32 pixels (100% to 200% display scaling). The name
+    needs about 32 px to be readable, so on smaller sizes (100% to 150% scaling) the name is
+    left out and the glyph and number get the room; the full name is always in the tooltip.
+  - **Windows 11** hides new tray icons in the overflow (^) menu: switch tinybat on under
+    Settings > Personalization > Taskbar > Other system tray icons.
 - **Hover**: a tooltip for that device.
 - **Left-click**: a small black-and-white popup with one row per device (icon, name,
   percentage, bar). Names too long to fit slowly scroll across so you can read them
@@ -165,3 +172,5 @@ projects.
 ## License
 
 MIT
+
+The tray icon text uses the Inter font (SIL Open Font License 1.1, subset to ASCII, see `assets/Inter-LICENSE.txt`).

@@ -6,6 +6,10 @@ description = "A tiny black-and-white Windows tray battery indicator for wireles
 license = "MIT"
 readme = "README.md"
 
+[dependencies]
+# tray icon text; pure Rust, the font is embedded (see src/face.rs)
+fontdue = { version = "0.9", default-features = false }
+
 [target.'cfg(windows)'.dependencies]
 hidapi = { version = "2.6", default-features = false, features = ["windows-native"] }
 windows-sys = { version = "0.61", features = [

@@ -1,43 +1,13 @@
 //! Things the user can switch: which devices are hidden, whether low-battery alerts are
-//! on, and what the tray icons show. The pure parts are tested everywhere; the registry
+//! on, and bar or tray icons. The pure parts are tested everywhere; the registry
 //! is only touched on Windows.
 
 use std::sync::Mutex;
 
 static HIDDEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static ALERTS: Mutex<bool> = Mutex::new(true);
-static STYLE: Mutex<Style> = Mutex::new(Style::Flip);
 static BAR: Mutex<bool> = Mutex::new(true);
 static BAR_LIGHT: Mutex<bool> = Mutex::new(false);
-
-/// What a tray icon shows.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Style {
-    /// the device picture, filled like a gauge
-    Picture,
-    /// the percentage as big digits
-    Number,
-    /// flips between the two every few seconds
-    Flip,
-}
-
-impl Style {
-    pub fn name(self) -> &'static str {
-        match self {
-            Style::Picture => "picture",
-            Style::Number => "number",
-            Style::Flip => "flip",
-        }
-    }
-
-    pub fn parse(s: &str) -> Style {
-        match s.trim() {
-            "picture" | "gauge" => Style::Picture,
-            "number" => Style::Number,
-            _ => Style::Flip,
-        }
-    }
-}
 
 pub fn parse_hidden(s: &str) -> Vec<String> {
     s.split('\n')
@@ -62,10 +32,6 @@ pub fn alerts_on() -> bool {
     *lock(&ALERTS)
 }
 
-pub fn style() -> Style {
-    *lock(&STYLE)
-}
-
 /// true = the bar inside the taskbar; false = one square tray icon per device.
 pub fn bar_mode() -> bool {
     *lock(&BAR)
@@ -80,7 +46,6 @@ pub fn bar_light() -> bool {
 pub fn load() {
     *lock(&HIDDEN) = crate::ui::reg_get("hidden").map(|s| parse_hidden(&s)).unwrap_or_default();
     *lock(&ALERTS) = crate::ui::reg_get("alerts").map(|s| s != "0").unwrap_or(true);
-    *lock(&STYLE) = crate::ui::reg_get("style").map(|s| Style::parse(&s)).unwrap_or(Style::Flip);
     *lock(&BAR) = crate::ui::reg_get("display").map(|s| s != "icons").unwrap_or(true);
     *lock(&BAR_LIGHT) = match crate::ui::reg_get("bartheme") {
         Some(s) => s == "light",
@@ -98,12 +63,6 @@ pub fn set_bar_mode(on: bool) {
 pub fn set_bar_light(light: bool) {
     *lock(&BAR_LIGHT) = light;
     crate::ui::reg_set("bartheme", if light { "light" } else { "dark" });
-}
-
-#[cfg(windows)]
-pub fn set_style(style: Style) {
-    *lock(&STYLE) = style;
-    crate::ui::reg_set("style", style.name());
 }
 
 #[cfg(windows)]
@@ -129,15 +88,6 @@ pub fn set_alerts(on: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn style_names_round_trip() {
-        for s in [Style::Picture, Style::Number, Style::Flip] {
-            assert_eq!(Style::parse(s.name()), s);
-        }
-        assert_eq!(Style::parse("gauge"), Style::Picture); // setting from v0.3.x
-        assert_eq!(Style::parse("nonsense"), Style::Flip);
-    }
 
     #[test]
     fn hidden_round_trip() {
