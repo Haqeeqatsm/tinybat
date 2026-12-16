@@ -1,12 +1,14 @@
 //! Tray icon, right-click menu and the polling timer. All of this runs on one UI thread;
 //! the only other thread is a short-lived worker that talks to the devices.
 
+mod bar;
 mod popup;
 mod sys;
 mod toast;
 
 pub(crate) use sys::{
     autostart_command, autostart_enabled, reg_get, reg_set, set_autostart_path,
+    taskbar_is_light,
 };
 
 use crate::battery::{self, Device, Kind};
@@ -36,6 +38,10 @@ const ID_PROBE: usize = 5;
 const ID_STYLE_PICTURE: usize = 10;
 const ID_STYLE_NUMBER: usize = 11;
 const ID_STYLE_FLIP: usize = 12;
+const ID_MODE_BAR: usize = 20;
+const ID_MODE_ICONS: usize = 21;
+const ID_THEME_DARK: usize = 22;
+const ID_THEME_LIGHT: usize = 23;
 const ID_ABOUT: usize = 14;
 const ID_DEV_BASE: usize = 100;
 /// Batteries drain slowly, so once a minute is plenty.
@@ -140,6 +146,7 @@ pub fn run() {
         RegisterClassExW(&wc);
         popup::register(inst);
         toast::register(inst);
+        bar::register(inst);
         crate::settings::load();
 
         // A normal (never shown) window, not a message-only one: message-only windows
@@ -216,6 +223,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_CLOSE => {
             // an updated copy asks the old one to leave
             remove_all_icons();
+            bar::hide();
             DestroyWindow(hwnd);
             0
         }
@@ -327,11 +335,30 @@ unsafe fn apply_icon(force: bool) {
     };
     let size = (GetSystemMetrics(SM_CXSMICON).clamp(16, 64)) as usize;
 
-    let mut want: Vec<(Kind, Option<u8>, bool, String)> = devs
+    // Bar mode: the bar (inside the taskbar) shows every device and one small tray icon (the
+    // lowest battery) stays as the app's anchor. If the bar cannot be placed (for example
+    // a vertical taskbar) or is switched off, every device gets its own tray icon.
+    let in_bar = if crate::settings::bar_mode() {
+        bar::update(&devs)
+    } else {
+        bar::hide();
+        false
+    };
+    let tray_devs: Vec<&Device> = if in_bar {
+        battery::lowest(&devs).or(devs.first()).into_iter().collect()
+    } else {
+        devs.iter().collect()
+    };
+    let mut want: Vec<(Kind, Option<u8>, bool, String)> = tray_devs
         .iter()
         .map(|d| {
             let r = d.reading;
-            (d.kind, r.map(|r| r.percent), r.is_some_and(|r| r.charging), tooltip(d))
+            let tip = if in_bar {
+                devs.iter().map(tooltip).collect::<Vec<_>>().join("\n")
+            } else {
+                tooltip(d)
+            };
+            (d.kind, r.map(|r| r.percent), r.is_some_and(|r| r.charging), tip)
         })
         .collect();
     if want.is_empty() {
@@ -424,10 +451,17 @@ unsafe fn show_menu(hwnd: HWND) {
 
     let display = CreatePopupMenu();
     use crate::settings::Style;
-    AppendMenuW(display, MF_STRING | check(style == Style::Flip), ID_STYLE_FLIP, wide("Picture and number (flips every 3 s)").as_ptr());
-    AppendMenuW(display, MF_STRING | check(style == Style::Picture), ID_STYLE_PICTURE, wide("Picture only").as_ptr());
-    AppendMenuW(display, MF_STRING | check(style == Style::Number), ID_STYLE_NUMBER, wide("Number only").as_ptr());
-    AppendMenuW(menu, MF_POPUP, display as usize, wide("Icon style").as_ptr());
+    let (bar_mode, bar_light) = (crate::settings::bar_mode(), crate::settings::bar_light());
+    AppendMenuW(display, MF_STRING | check(bar_mode), ID_MODE_BAR, wide("Bar in the taskbar").as_ptr());
+    AppendMenuW(display, MF_STRING | check(!bar_mode), ID_MODE_ICONS, wide("Tray icons").as_ptr());
+    AppendMenuW(display, MF_SEPARATOR, 0, null());
+    AppendMenuW(display, MF_STRING | check(!bar_light), ID_THEME_DARK, wide("Bar theme: Dark").as_ptr());
+    AppendMenuW(display, MF_STRING | check(bar_light), ID_THEME_LIGHT, wide("Bar theme: Light").as_ptr());
+    AppendMenuW(display, MF_SEPARATOR, 0, null());
+    AppendMenuW(display, MF_STRING | check(style == Style::Flip), ID_STYLE_FLIP, wide("Tray icons: picture and number").as_ptr());
+    AppendMenuW(display, MF_STRING | check(style == Style::Picture), ID_STYLE_PICTURE, wide("Tray icons: picture only").as_ptr());
+    AppendMenuW(display, MF_STRING | check(style == Style::Number), ID_STYLE_NUMBER, wide("Tray icons: number only").as_ptr());
+    AppendMenuW(menu, MF_POPUP, display as usize, wide("Display").as_ptr());
 
     AppendMenuW(menu, MF_SEPARATOR, 0, null());
     AppendMenuW(menu, MF_STRING | check(on), ID_AUTOSTART, wide("Start with Windows").as_ptr());
@@ -472,6 +506,14 @@ unsafe fn show_menu(hwnd: HWND) {
                 ID_STYLE_NUMBER => Style::Number,
                 _ => Style::Flip,
             });
+            apply_icon(false);
+        }
+        ID_MODE_BAR | ID_MODE_ICONS => {
+            crate::settings::set_bar_mode(cmd == ID_MODE_BAR);
+            apply_icon(false);
+        }
+        ID_THEME_DARK | ID_THEME_LIGHT => {
+            crate::settings::set_bar_light(cmd == ID_THEME_LIGHT);
             apply_icon(false);
         }
         ID_ABOUT => about(hwnd),

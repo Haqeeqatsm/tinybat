@@ -162,6 +162,54 @@ pub fn render(kind: Kind, percent: Option<u8>, charging: bool, light: bool, size
     out
 }
 
+/// Same picture with a solid outline of `outline` (0xRRGGBB) `radius` pixels wide around
+/// it, so it stays readable on any background.
+pub fn render_outlined(
+    kind: Kind,
+    percent: Option<u8>,
+    charging: bool,
+    light: bool,
+    size: usize,
+    outline: u32,
+    radius: usize,
+) -> Vec<u32> {
+    let body = render(kind, percent, charging, light, size);
+    let alpha = |i: usize| (body[i] >> 24) as f32 / 255.0;
+    let r = radius as i32;
+    let mut out = vec![0u32; size * size];
+    for y in 0..size as i32 {
+        for x in 0..size as i32 {
+            // strongest nearby body pixel within the radius
+            let mut near = 0.0f32;
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx * dx + dy * dy > r * r + 1 {
+                        continue;
+                    }
+                    let (nx, ny) = (x + dx, y + dy);
+                    if nx >= 0 && ny >= 0 && (nx as usize) < size && (ny as usize) < size {
+                        near = near.max(alpha(ny as usize * size + nx as usize));
+                    }
+                }
+            }
+            let i = y as usize * size + x as usize;
+            let a = alpha(i);
+            let o = near * (1.0 - a);
+            let total = a + o;
+            if total <= 0.0 {
+                continue;
+            }
+            let ch = |shift: u32| {
+                let b = ((body[i] >> shift) & 0xFF) as f32;
+                let c = ((outline >> shift) & 0xFF) as f32;
+                ((b * a + c * o) / total).round() as u32
+            };
+            out[i] = ((total.min(1.0) * 255.0).round() as u32) << 24 | ch(16) << 16 | ch(8) << 8 | ch(0);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,5 +280,17 @@ mod tests {
         assert_eq!(rgb(&red), Some(ink(Some(10), false) & 0xFFFFFF));
         let none = render(Kind::Phone, None, false, true, 32);
         assert!(none.iter().all(|p| p >> 24 == 0 || p & 0xFFFFFF == ink(None, true) & 0xFFFFFF));
+    }
+
+    #[test]
+    fn outline_surrounds_the_picture() {
+        let plain = render(Kind::Mouse, Some(80), false, false, 40);
+        let outlined = render_outlined(Kind::Mouse, Some(80), false, false, 40, 0xFFFFFF, 2);
+        assert!(alpha_sum(&outlined) > alpha_sum(&plain));
+        // somewhere a pixel that was empty is now a white outline pixel
+        assert!(plain.iter().zip(&outlined).any(|(p, o)| p >> 24 == 0 && o >> 24 > 128 && o & 0xFFFFFF == 0xFFFFFF));
+        // pixels fully inside the picture keep the picture's color
+        let i = plain.iter().position(|p| p >> 24 == 255).unwrap();
+        assert_eq!(outlined[i], plain[i]);
     }
 }

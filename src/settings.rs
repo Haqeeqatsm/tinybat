@@ -7,6 +7,8 @@ use std::sync::Mutex;
 static HIDDEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static ALERTS: Mutex<bool> = Mutex::new(true);
 static STYLE: Mutex<Style> = Mutex::new(Style::Flip);
+static BAR: Mutex<bool> = Mutex::new(true);
+static BAR_LIGHT: Mutex<bool> = Mutex::new(false);
 
 /// What a tray icon shows.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -64,11 +66,38 @@ pub fn style() -> Style {
     *lock(&STYLE)
 }
 
+/// true = the bar inside the taskbar; false = one square tray icon per device.
+pub fn bar_mode() -> bool {
+    *lock(&BAR)
+}
+
+/// true = light bar (black name, white outline); false = dark bar (white name, black outline).
+pub fn bar_light() -> bool {
+    *lock(&BAR_LIGHT)
+}
+
 #[cfg(windows)]
 pub fn load() {
     *lock(&HIDDEN) = crate::ui::reg_get("hidden").map(|s| parse_hidden(&s)).unwrap_or_default();
     *lock(&ALERTS) = crate::ui::reg_get("alerts").map(|s| s != "0").unwrap_or(true);
     *lock(&STYLE) = crate::ui::reg_get("style").map(|s| Style::parse(&s)).unwrap_or(Style::Flip);
+    *lock(&BAR) = crate::ui::reg_get("display").map(|s| s != "icons").unwrap_or(true);
+    *lock(&BAR_LIGHT) = match crate::ui::reg_get("bartheme") {
+        Some(s) => s == "light",
+        None => crate::ui::taskbar_is_light(),
+    };
+}
+
+#[cfg(windows)]
+pub fn set_bar_mode(on: bool) {
+    *lock(&BAR) = on;
+    crate::ui::reg_set("display", if on { "bar" } else { "icons" });
+}
+
+#[cfg(windows)]
+pub fn set_bar_light(light: bool) {
+    *lock(&BAR_LIGHT) = light;
+    crate::ui::reg_set("bartheme", if light { "light" } else { "dark" });
 }
 
 #[cfg(windows)]

@@ -24,19 +24,25 @@ the file in an issue.
 
 ## What you see
 
-- **Tray icons**: one square icon per shown device, so every battery is visible at a glance
-  and nothing extra is added to the taskbar. Each icon has two faces:
-  - the **picture**: a big mouse, keyboard, headset, phone, tablet or generic shape that
-    fills up from the bottom like a gauge (the empty part is faint), colored by level:
-    green above 50%, amber 20% to 50%, red below 20% (darker shades on a light taskbar).
-    A white bolt on it means charging.
-  - the **number**: the percentage as big digits in the same color (underlined while
-    charging, a solid block with cut-out digits at 15% or less).
-  - Right-click > **Icon style**: *Picture and number* (flips every 3 seconds, the
-    default), *Picture only* or *Number only*.
-  - **Windows 11** tucks new tray icons into the overflow (^) menu: switch tinybat on under
-    Settings > Personalization > Taskbar > Other system tray icons, or drag the icons out
-    once.
+- **The bar** (default): one block per shown device, sitting inside the taskbar just left of
+  the tray area: a picture of the device that fills like a gauge, the percentage in the
+  level color (green above 50%, amber 20% to 50%, red below 20%), and the device name
+  under it. Long names scroll. A bolt on the picture means charging. Click it for the
+  popup, right-click it for the menu.
+  - It is a child window of the taskbar itself, not a floating overlay, so it moves and
+    hides with the taskbar and takes no screen space beyond the taskbar strip.
+  - Right-click > Display > **Bar theme**: *Dark* (dark strip, white name, black outline)
+    or *Light* (light strip, black name, white outline).
+  - One small tray icon (the lowest battery) stays as the app's anchor.
+  - **Honest caveat:** Windows has no official way to add widgets to the taskbar, so this
+    uses the same trick as other taskbar monitors. It may sit slightly differently on some
+    Windows 11 builds, or not show at all with the taskbar on the left or right edge; in
+    that case tinybat falls back to tray icons automatically. Display > Tray icons
+    switches manually.
+- **Tray icons mode**: one square icon per device with two faces, a gauge picture and the
+  big number (flipping every 3 seconds by default; choose picture or number only in the
+  Display menu). **Windows 11** hides new tray icons in the overflow (^) menu: switch
+  tinybat on under Settings > Personalization > Taskbar > Other system tray icons.
 - **Hover**: a tooltip for that device.
 - **Left-click**: a small black-and-white popup with one row per device (icon, name,
   percentage, bar). Names too long to fit slowly scroll across so you can read them
@@ -48,7 +54,7 @@ the file in an issue.
 - **Low battery notice**: when a shown device reaches 20% (and again at 10%) a small
   black card pops up above the taskbar for a few seconds. It does not steal focus; click
   it to dismiss. Not shown while charging, and it re-arms once the battery is above 25%.
-- **Right-click**: Refresh, Devices, Icon style, Start with Windows, Low battery alerts, Run device probe...,
+- **Right-click**: Refresh, Devices, Display, Start with Windows, Low battery alerts, Run device probe...,
   About tinybat, Quit.
 
 ## Install
